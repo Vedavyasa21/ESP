@@ -49,9 +49,9 @@ export async function fetchCloudCurrent(
 }
 
 function parseCloudData(data: any, defaultDeviceId?: string): ESPTelemetry {
-  const adc = Number(data.adc ?? data.val ?? 842);
-  const threshold = Number(data.threshold ?? 1800);
-  const thresholdLow = Number(data.thresholdLow ?? 1650);
+  const adc = Number(data.adc ?? data.val ?? 2815);
+  const threshold = Number(data.threshold ?? 3200);
+  const thresholdLow = Number(data.thresholdLow ?? Math.max(100, threshold - 200));
   const pinVoltage = typeof data.pinVoltage === 'number' ? data.pinVoltage : Number(((adc / 4095) * 3.3).toFixed(2));
   const sensorVoltage = typeof data.sensorVoltage === 'number' ? data.sensorVoltage : Number((pinVoltage / 0.625).toFixed(2));
 

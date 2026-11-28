@@ -1,11 +1,33 @@
+export type BoardType = 'esp32' | 'stm32c031c6';
+
+export interface BoardProfile {
+  id: BoardType;
+  name: string;
+  shortName: string;
+  mcuLabel: string;
+  architecture: string;
+  hasWifi: boolean;
+  hasBluetooth: boolean;
+  connectionLabel: string;
+  pins: {
+    adc: string;
+    adcNote: string;
+    greenLed: string;
+    redLed: string;
+    buzzer: string;
+    serial: string;
+  };
+}
+
 /**
- * Telemetry payload from ESP32 or Cloud Backend
+ * Telemetry payload from MCU (ESP32 / STM32) or Cloud Backend
  */
 export interface ESPTelemetry {
   adc: number;
   threshold: number;
   alarm: boolean;
   ready: boolean;
+  board?: BoardType;
   
   // Analog Voltage & Calibration Signals
   pinVoltage?: number;

@@ -13,12 +13,12 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
   const record = globalThis.__aeris_latest_telemetry;
   if (!record) {
     return res.status(200).json({
-      adc: 1248,
-      val: 1248,
-      pinVoltage: 1.01,
-      sensorVoltage: 1.61,
-      threshold: 1800,
-      thresholdLow: 1650,
+      adc: 2815,
+      val: 2815,
+      pinVoltage: 2.27,
+      sensorVoltage: 3.63,
+      threshold: 3200,
+      thresholdLow: 3000,
       alarm: false,
       ready: true,
       updatedAt: new Date().toISOString(),

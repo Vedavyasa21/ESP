@@ -10,11 +10,14 @@ import {
   PowerOff,
   Users,
 } from 'lucide-react';
+import { BoardType } from '../types';
+import { BOARD_PROFILES } from '../constants';
 
 interface AerisEmergencyAlarmModalProps {
   isOpen: boolean;
   adc: number;
   threshold: number;
+  boardType?: BoardType;
   isMuted: boolean;
   onToggleMute: () => void;
   onDismiss: () => void;
@@ -24,11 +27,13 @@ export const AerisEmergencyAlarmModal: React.FC<AerisEmergencyAlarmModalProps> =
   isOpen,
   adc,
   threshold,
+  boardType = 'esp32',
   isMuted,
   onToggleMute,
   onDismiss,
 }) => {
   if (!isOpen) return null;
+  const pins = BOARD_PROFILES[boardType].pins;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md select-none animate-fade-in">
@@ -93,9 +98,9 @@ export const AerisEmergencyAlarmModal: React.FC<AerisEmergencyAlarmModalProps> =
               </span>
             </div>
             <div className="flex items-center space-x-2 text-[11px] font-extrabold text-[#C94A4A]">
-              <span>Buzzer ON (GPIO 23)</span>
+              <span>Buzzer ON ({pins.buzzer})</span>
               <span>·</span>
-              <span>Red LED ON (GPIO 19)</span>
+              <span>Alert ({pins.redLed})</span>
             </div>
           </div>
 

@@ -4,6 +4,7 @@ import { Sliders } from 'lucide-react';
 interface AerisSensorReadingCardProps {
   adc: number;
   maxAdc?: number;
+  threshold?: number;
   isAlarm: boolean;
   minToday?: number;
   avgToday?: number;
@@ -13,10 +14,11 @@ interface AerisSensorReadingCardProps {
 export const AerisSensorReadingCard: React.FC<AerisSensorReadingCardProps> = ({
   adc,
   maxAdc = 4095,
+  threshold = 3200,
   isAlarm,
-  minToday = 420,
-  avgToday = 892,
-  maxToday = 2260,
+  minToday = 2780,
+  avgToday = 2815,
+  maxToday = 2840,
 }) => {
   const radius = 95;
   const strokeWidth = 22;
@@ -117,7 +119,7 @@ export const AerisSensorReadingCard: React.FC<AerisSensorReadingCardProps> = ({
           </div>
           <div
             className={`text-xl sm:text-2xl font-extrabold mt-1 tabular-nums ${
-              maxToday >= 1800 ? 'text-[#C94A4A]' : 'text-[#1A1D20]'
+              maxToday >= threshold ? 'text-[#C94A4A]' : 'text-[#1A1D20]'
             }`}
           >
             {maxToday}

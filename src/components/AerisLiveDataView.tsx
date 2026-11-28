@@ -7,7 +7,8 @@ import {
   CheckCircle2,
   RotateCcw,
 } from 'lucide-react';
-import { ESPTelemetry, ConnectionStatus, ReadingHistoryPoint } from '../types';
+import { BoardType, ESPTelemetry, ConnectionStatus, ReadingHistoryPoint } from '../types';
+import { BOARD_PROFILES } from '../constants';
 import { AerisGauge } from './AerisGauge';
 import { AerisChartCard } from './AerisChartCard';
 import { alertService } from '../services/audioAlert';
@@ -15,6 +16,7 @@ import { alertService } from '../services/audioAlert';
 interface AerisLiveDataViewProps {
   telemetry: ESPTelemetry;
   connectionStatus: ConnectionStatus;
+  boardType?: BoardType;
   history: ReadingHistoryPoint[];
   onTriggerGasSpike: () => void;
   onRestoreSafe: () => void;
@@ -24,6 +26,7 @@ interface AerisLiveDataViewProps {
 export const AerisLiveDataView: React.FC<AerisLiveDataViewProps> = ({
   telemetry,
   connectionStatus,
+  boardType = 'esp32',
   history,
   onTriggerGasSpike,
   onRestoreSafe,
@@ -31,6 +34,7 @@ export const AerisLiveDataView: React.FC<AerisLiveDataViewProps> = ({
 }) => {
   const [pingStatus, setPingStatus] = useState<string | null>(null);
   const [calibrating, setCalibrating] = useState<boolean>(false);
+  const profile = BOARD_PROFILES[boardType];
 
   const rawAdc = telemetry.adc;
   const pinVoltage = (rawAdc / 4095.0) * 3.3;
@@ -42,9 +46,13 @@ export const AerisLiveDataView: React.FC<AerisLiveDataViewProps> = ({
   const hexString = '0x' + rawAdc.toString(16).toUpperCase().padStart(3, '0');
 
   const handlePing = () => {
-    setPingStatus('Pinging ESP32 Hardware...');
+    setPingStatus(`Checking ${profile.shortName} Hardware...`);
     setTimeout(() => {
-      setPingStatus(`Ping response: 18ms (HTTP 200 OK · Wi-Fi RSSI -58 dBm)`);
+      setPingStatus(
+        profile.hasWifi
+          ? `Ping response: 18ms (HTTP 200 OK · Wi-Fi RSSI -58 dBm)`
+          : `USB Serial Link OK (${profile.pins.serial} · No Wi-Fi / BLE)`
+      );
       setTimeout(() => setPingStatus(null), 3500);
     }, 400);
   };
@@ -91,14 +99,14 @@ export const AerisLiveDataView: React.FC<AerisLiveDataViewProps> = ({
             className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold transition-all cursor-pointer shadow-2xs hover:shadow-xs active:scale-95"
           >
             <Flame className="w-3.5 h-3.5" />
-            <span>Trip Gas Leak Spike (2260)</span>
+            <span>Trip Gas Leak Spike (3550)</span>
           </button>
           <button
             onClick={onRestoreSafe}
             className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition-all cursor-pointer shadow-2xs hover:shadow-xs active:scale-95"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Restore Safe Normal (842)</span>
+            <span>Restore Safe Normal (2815)</span>
           </button>
           <button
             onClick={() => alertService.playBeep()}
@@ -144,7 +152,7 @@ export const AerisLiveDataView: React.FC<AerisLiveDataViewProps> = ({
 
         {/* 2. Pin Voltage */}
         <div className="bg-white rounded-2xl border border-aeris-border p-5 shadow-card">
-          <div className="text-xs text-aeris-textSecondary font-semibold">GPIO 34 Pin Voltage</div>
+          <div className="text-xs text-aeris-textSecondary font-semibold">{profile.pins.adc} Voltage</div>
           <div className="text-3xl font-extrabold text-[#17191C] mt-1 tabular-nums">
             {pinVoltage.toFixed(2)} <span className="text-sm font-medium text-aeris-textSecondary">V</span>
           </div>
@@ -204,7 +212,7 @@ export const AerisLiveDataView: React.FC<AerisLiveDataViewProps> = ({
               <input
                 type="range"
                 min={400}
-                max={3500}
+                max={3900}
                 step={25}
                 value={telemetry.threshold}
                 onChange={(e) => onUpdateThreshold(parseInt(e.target.value, 10))}
@@ -212,29 +220,29 @@ export const AerisLiveDataView: React.FC<AerisLiveDataViewProps> = ({
               />
               <div className="flex justify-between text-[10px] text-aeris-textMuted mt-1">
                 <span>400 ADC (Sensitive)</span>
-                <span>1800 ADC (Nominal)</span>
-                <span>3500 ADC (High Trip)</span>
+                <span>3200 ADC (Nominal)</span>
+                <span>3900 ADC (High Trip)</span>
               </div>
             </div>
 
             <div className="grid grid-cols-3 gap-2 mt-6">
               <button
-                onClick={() => onUpdateThreshold(1200)}
-                className="px-2.5 py-2 rounded-xl bg-[#F7F5F2] hover:bg-[#ECEAE6] border border-aeris-border text-xs font-bold text-[#17191C] cursor-pointer transition-colors"
-              >
-                1200 ADC
-              </button>
-              <button
                 onClick={() => onUpdateThreshold(1800)}
                 className="px-2.5 py-2 rounded-xl bg-[#F7F5F2] hover:bg-[#ECEAE6] border border-aeris-border text-xs font-bold text-[#17191C] cursor-pointer transition-colors"
               >
-                1800 ADC (Def)
+                1800 ADC
               </button>
               <button
-                onClick={() => onUpdateThreshold(2400)}
+                onClick={() => onUpdateThreshold(3200)}
                 className="px-2.5 py-2 rounded-xl bg-[#F7F5F2] hover:bg-[#ECEAE6] border border-aeris-border text-xs font-bold text-[#17191C] cursor-pointer transition-colors"
               >
-                2400 ADC
+                3200 ADC (Def)
+              </button>
+              <button
+                onClick={() => onUpdateThreshold(3600)}
+                className="px-2.5 py-2 rounded-xl bg-[#F7F5F2] hover:bg-[#ECEAE6] border border-aeris-border text-xs font-bold text-[#17191C] cursor-pointer transition-colors"
+              >
+                3600 ADC
               </button>
             </div>
           </div>

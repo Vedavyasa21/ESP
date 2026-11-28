@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Smartphone,
   Wifi,
+  Usb,
   BarChart2,
   Clock,
   Cpu,
@@ -10,10 +11,14 @@ import {
   CircleDot,
   Volume2,
 } from 'lucide-react';
-import { ConnectionStatus } from '../types';
+import { BoardType, ConnectionMode, ConnectionStatus } from '../types';
+import { BOARD_PROFILES } from '../constants';
 
 interface AerisDeviceStatusCardProps {
   connectionStatus: ConnectionStatus;
+  boardType?: BoardType;
+  mode?: ConnectionMode;
+  portLabel?: string;
   uptimeSeconds?: number;
   rssi?: number;
   onOpenSettings?: () => void;
@@ -21,11 +26,16 @@ interface AerisDeviceStatusCardProps {
 
 export const AerisDeviceStatusCard: React.FC<AerisDeviceStatusCardProps> = ({
   connectionStatus,
+  boardType = 'esp32',
+  mode = 'simulation',
+  portLabel,
   uptimeSeconds = 8076, // 2h 14m 36s
   rssi = -48,
   onOpenSettings,
 }) => {
   const isOnline = connectionStatus === 'connected';
+  const profile = BOARD_PROFILES[boardType];
+  const isWiredOnly = !profile.hasWifi || mode === 'usb_serial';
 
   // Format uptime into e.g. "2h 14m 36s"
   const formatUptime = (totalSec: number) => {
@@ -40,16 +50,28 @@ export const AerisDeviceStatusCard: React.FC<AerisDeviceStatusCardProps> = ({
 
   const statusRows = [
     {
-      icon: Wifi,
-      label: 'Wi-Fi Connection',
-      value: isOnline ? 'Connected' : 'Disconnected',
+      icon: isWiredOnly ? Usb : Wifi,
+      label: profile.hasWifi
+        ? mode === 'usb_serial'
+          ? 'USB Serial Link'
+          : 'Wi-Fi Connection'
+        : 'Serial Interface',
+      value: isOnline
+        ? mode === 'usb_serial'
+          ? portLabel || 'Connected (115200)'
+          : 'Connected'
+        : 'Disconnected',
       isHighlight: true,
       highlightColor: isOnline ? 'text-[#4E8168]' : 'text-gray-400',
     },
     {
       icon: BarChart2,
-      label: 'Signal Strength',
-      value: `${rssi} dBm`,
+      label: profile.hasWifi ? 'Signal Strength' : 'Wireless Radio',
+      value: profile.hasWifi
+        ? mode === 'usb_serial'
+          ? 'USB Direct (Wired)'
+          : `${rssi} dBm`
+        : 'None (No Wi-Fi / BLE)',
     },
     {
       icon: Clock,
@@ -59,7 +81,7 @@ export const AerisDeviceStatusCard: React.FC<AerisDeviceStatusCardProps> = ({
     {
       icon: Cpu,
       label: 'Device',
-      value: 'ESP32 DevKit',
+      value: profile.mcuLabel,
     },
     {
       icon: Activity,
@@ -69,22 +91,22 @@ export const AerisDeviceStatusCard: React.FC<AerisDeviceStatusCardProps> = ({
     {
       icon: MapPin,
       label: 'ADC Input',
-      value: 'GPIO 34',
+      value: profile.pins.adc,
     },
     {
       icon: CircleDot,
       label: 'Green LED',
-      value: 'GPIO 18',
+      value: profile.pins.greenLed,
     },
     {
       icon: CircleDot,
       label: 'Red LED',
-      value: 'GPIO 19',
+      value: profile.pins.redLed,
     },
     {
       icon: Volume2,
       label: 'Buzzer',
-      value: 'GPIO 23',
+      value: profile.pins.buzzer,
     },
   ];
 

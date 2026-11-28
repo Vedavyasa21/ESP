@@ -84,7 +84,17 @@ Dispatched every 2000ms using non-blocking `millis()` scheduling:
 | [`firmware/aeris_firmware/aeris_firmware.ino`](file:///C:/MyPersonalprojects/ESP/firmware/aeris_firmware/aeris_firmware.ino) | **Telegram Bot & Industrial Edition**: Asynchronous FreeRTOS Core 0 Telegram alerts (TLS Go Daddy Root CA G2 verified), edge-triggered gas leak alerts, all-clear recovery notices, interactive `/status` and `/threshold` commands, local SoftAP + Station Wi-Fi, and 100% unblocked Core 1 sensor loops. |
 | [`firmware/aeris_cloud_telemetry.ino`](file:///C:/MyPersonalprojects/ESP/firmware/aeris_cloud_telemetry.ino) | **Production Cloud Edition**: Connects to home/college router, dispatches outbound HTTPS POST telemetry with Bearer authentication, and keeps local hardware loop 100% unblocked. |
 | [`firmware/aeris_dual_mode_firmware.ino`](file:///C:/MyPersonalprojects/ESP/firmware/aeris_dual_mode_firmware.ino) | **Dual-Mode LAN/AP Edition**: Connects to router with mDNS responder (`aeris.local`), with automatic fallback to SoftAP (`192.168.4.1`) if router is unavailable. |
-| [`firmware/gas_leak_detection/gas_leak_detection.ino`](file:///C:/MyPersonalprojects/ESP/firmware/gas_leak_detection/gas_leak_detection.ino) | **Standalone Hardware Node**: Direct ADC sampling with 12k/20k divider voltage compensation and local LED/buzzer siren actuation. |
+| [`firmware/gas_leak_detection/gas_leak_detection.ino`](file:///C:/MyPersonalprojects/ESP/firmware/gas_leak_detection/gas_leak_detection.ino) | **Standalone Hardware Node (ESP32)**: Direct ADC sampling with 12k/20k divider voltage compensation and local LED/buzzer siren actuation. |
+| [`firmware/stm32_c031c6/stm32_c031c6.ino`](file:///C:/MyPersonalprojects/ESP/firmware/stm32_c031c6/stm32_c031c6.ino) | **STM32C031C6TC Node (Arduino / STM32duino)**: 12-bit ADC (`PA0`), local LEDs/buzzer (`PA5/PA6/PA7`), and 115200 baud JSON telemetry over `USART2` (`PA2/PA3`) / ST-Link VCP for Web Serial. No Wi-Fi or Bluetooth required. |
+| [`firmware/stm32_c031c6/main_hal_reference.c`](file:///C:/MyPersonalprojects/ESP/firmware/stm32_c031c6/main_hal_reference.c) | **STM32C031C6TC HAL Reference (STM32CubeIDE)**: C implementation using `HAL_ADC` + `HAL_UART_Transmit` over `USART2` (`PA2/PA3` @ 115200 baud). |
+
+### STM32C031C6TC Hardware Setup (No Wi-Fi / No Bluetooth)
+
+Because the **STM32C031C6TC** (ARM Cortex-M0+) does not include built-in Wi-Fi, Bluetooth, or a native USB peripheral:
+- Switch the target board to **STM32C031C6TC** inside the web app's **Hardware Connection Hub** or **Settings** (Wi-Fi Cloud & SoftAP options are automatically disabled for this board).
+- Connect via **NUCLEO-C031C6 ST-Link Virtual COM Port**, or wire an external **USB-to-TTL (UART)** adapter (`CH340`/`CP2102`/`FTDI`) to `PA2 (TX)` / `PA3 (RX)` at **115200 baud**.
+- Wire **MQ-2 AO** through a 5V→3.3V divider (`12kΩ`/`20kΩ`) to **`PA0`**, Green LED to **`PA5`**, Red LED to **`PA6`**, and Buzzer to **`PA7`**.
+- Click **USB Serial** in the web dashboard to stream live 12-bit (`0–4095`) readings and alarms.
 
 ---
 

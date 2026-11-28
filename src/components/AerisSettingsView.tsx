@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Settings,
   Wifi,
+  Usb,
   Sliders,
   Volume2,
   VolumeX,
@@ -10,16 +11,20 @@ import {
   Check,
   RotateCcw,
 } from 'lucide-react';
-import { ConnectionMode } from '../types';
+import { BoardType, ConnectionMode } from '../types';
+import { BOARD_PROFILES } from '../constants';
 
 interface AerisSettingsViewProps {
   mode: ConnectionMode;
+  boardType: BoardType;
   directEndpoint: string;
   cloudEndpoint: string;
   deviceId: string;
   pollIntervalMs: number;
   isMuted: boolean;
   threshold: number;
+  onChangeBoard: (board: BoardType) => void;
+  onConnectUsb: () => void;
   onSaveConfig: (
     mode: ConnectionMode,
     directEndpoint: string,
@@ -33,12 +38,15 @@ interface AerisSettingsViewProps {
 
 export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
   mode,
+  boardType,
   directEndpoint,
   cloudEndpoint,
   deviceId,
   pollIntervalMs,
   isMuted,
   threshold,
+  onChangeBoard,
+  onConnectUsb,
   onSaveConfig,
   onToggleMute,
   onUpdateThreshold,
@@ -51,8 +59,21 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
   const [savedNotice, setSavedNotice] = useState<boolean>(false);
   const [notificationStatus, setNotificationStatus] = useState<string | null>(null);
 
+  const profile = BOARD_PROFILES[boardType];
+
+  const handleBoardSwitch = (newBoard: BoardType) => {
+    onChangeBoard(newBoard);
+    if (!BOARD_PROFILES[newBoard].hasWifi && (localMode === 'cloud' || localMode === 'direct_ap')) {
+      setLocalMode('usb_serial');
+    }
+  };
+
   const handleSave = () => {
-    onSaveConfig(localMode, localDirect, localCloud, localDevice, localInterval);
+    const safeMode =
+      !profile.hasWifi && (localMode === 'cloud' || localMode === 'direct_ap')
+        ? 'simulation'
+        : localMode;
+    onSaveConfig(safeMode, localDirect, localCloud, localDevice, localInterval);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
   };
@@ -63,7 +84,7 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
     setLocalCloud('https://gasdetection.vercel.app');
     setLocalDevice('AERIS-01');
     setLocalInterval(2000);
-    onUpdateThreshold(1800);
+    onUpdateThreshold(3200);
     onSaveConfig('simulation', 'http://192.168.4.1/api', 'https://gasdetection.vercel.app', 'AERIS-01', 2000);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
@@ -96,7 +117,7 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
             <span>System Settings & Calibration</span>
           </h1>
           <p className="text-xs sm:text-sm text-aeris-textSecondary mt-1">
-            Hardware interface modes, polling frequencies, trip thresholds, and audio preferences.
+            Target MCU board profile, interface modes, trip thresholds, and audio preferences.
           </p>
         </div>
 
@@ -108,14 +129,86 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
         )}
       </div>
 
-      {/* 1. Connection Mode Selector */}
+      {/* 0. Target Hardware Board Profile */}
       <div className="bg-white rounded-2xl border border-aeris-border p-6 shadow-card space-y-4">
         <h3 className="text-sm font-bold text-[#17191C] flex items-center space-x-2">
-          <Wifi className="w-4 h-4 text-[#588E75]" />
-          <span>Connectivity Architecture</span>
+          <Cpu className="w-4 h-4 text-[#588E75]" />
+          <span>Target Microcontroller Board</span>
         </h3>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {(['esp32', 'stm32c031c6'] as BoardType[]).map((id) => {
+            const item = BOARD_PROFILES[id];
+            const isSelected = boardType === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleBoardSwitch(id)}
+                className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                  isSelected
+                    ? 'border-[#588E75] bg-[#EAF4EE]/40 ring-1 ring-[#588E75]'
+                    : 'border-aeris-border bg-[#F7F5F2] hover:bg-white'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs text-[#17191C]">{item.name}</span>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      item.hasWifi
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    }`}
+                  >
+                    {item.hasWifi ? 'Wi-Fi + BLE + USB' : 'USB/UART Only (No Wi-Fi/BLE)'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-aeris-textSecondary mt-1">
+                  {item.architecture} · 12-bit ADC (0–4095)
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 1. Connection Mode Selector */}
+      <div className="bg-white rounded-2xl border border-aeris-border p-6 shadow-card space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h3 className="text-sm font-bold text-[#17191C] flex items-center space-x-2">
+            {profile.hasWifi ? (
+              <Wifi className="w-4 h-4 text-[#588E75]" />
+            ) : (
+              <Usb className="w-4 h-4 text-[#356396]" />
+            )}
+            <span>Connectivity Architecture</span>
+          </h3>
+          {!profile.hasWifi && (
+            <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+              {profile.name} has no Wi-Fi or Bluetooth — use USB Serial or Simulation
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setLocalMode('usb_serial');
+              onConnectUsb();
+            }}
+            className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+              localMode === 'usb_serial'
+                ? 'border-[#356396] bg-[#EFF4FA]/70 ring-1 ring-[#356396]'
+                : 'border-aeris-border bg-[#F7F5F2] hover:bg-white'
+            }`}
+          >
+            <div className="font-bold text-xs text-[#17191C]">USB Serial (COM)</div>
+            <div className="text-[11px] text-aeris-textSecondary mt-1">
+              Direct 115200 baud UART / ST-Link VCP stream.
+            </div>
+          </button>
+
           <button
             type="button"
             onClick={() => setLocalMode('simulation')}
@@ -133,37 +226,47 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setLocalMode('direct_ap')}
-            className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-              localMode === 'direct_ap'
-                ? 'border-[#588E75] bg-[#EAF4EE]/40 ring-1 ring-[#588E75]'
-                : 'border-aeris-border bg-[#F7F5F2] hover:bg-white'
+            disabled={!profile.hasWifi}
+            onClick={() => profile.hasWifi && setLocalMode('direct_ap')}
+            className={`p-4 rounded-xl border text-left transition-all ${
+              !profile.hasWifi
+                ? 'border-aeris-border bg-gray-100/80 opacity-50 cursor-not-allowed'
+                : localMode === 'direct_ap'
+                ? 'border-[#588E75] bg-[#EAF4EE]/40 ring-1 ring-[#588E75] cursor-pointer'
+                : 'border-aeris-border bg-[#F7F5F2] hover:bg-white cursor-pointer'
             }`}
           >
             <div className="font-bold text-xs text-[#17191C]">Direct SoftAP</div>
             <div className="text-[11px] text-aeris-textSecondary mt-1">
-              Connect to ESP32 Wi-Fi AP at 192.168.4.1/api.
+              {profile.hasWifi
+                ? 'Connect to ESP32 Wi-Fi AP at 192.168.4.1/api.'
+                : 'Unavailable (requires Wi-Fi radio).'}
             </div>
           </button>
 
           <button
             type="button"
-            onClick={() => setLocalMode('cloud')}
-            className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-              localMode === 'cloud'
-                ? 'border-[#588E75] bg-[#EAF4EE]/40 ring-1 ring-[#588E75]'
-                : 'border-aeris-border bg-[#F7F5F2] hover:bg-white'
+            disabled={!profile.hasWifi}
+            onClick={() => profile.hasWifi && setLocalMode('cloud')}
+            className={`p-4 rounded-xl border text-left transition-all ${
+              !profile.hasWifi
+                ? 'border-aeris-border bg-gray-100/80 opacity-50 cursor-not-allowed'
+                : localMode === 'cloud'
+                ? 'border-[#588E75] bg-[#EAF4EE]/40 ring-1 ring-[#588E75] cursor-pointer'
+                : 'border-aeris-border bg-[#F7F5F2] hover:bg-white cursor-pointer'
             }`}
           >
             <div className="font-bold text-xs text-[#17191C]">Cloud / Vercel API</div>
             <div className="text-[11px] text-aeris-textSecondary mt-1">
-              Remote monitoring over HTTPS via cloud ingestion.
+              {profile.hasWifi
+                ? 'Remote monitoring over HTTPS via cloud ingestion.'
+                : 'Unavailable (requires Wi-Fi radio).'}
             </div>
           </button>
         </div>
 
         {/* Dynamic Endpoint Configuration */}
-        {localMode === 'direct_ap' && (
+        {profile.hasWifi && localMode === 'direct_ap' && (
           <div className="pt-2">
             <label className="block text-xs font-semibold text-aeris-textSecondary mb-1">
               ESP32 HTTP Endpoint URL
@@ -178,7 +281,7 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
           </div>
         )}
 
-        {localMode === 'cloud' && (
+        {profile.hasWifi && localMode === 'cloud' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             <div>
               <label className="block text-xs font-semibold text-aeris-textSecondary mb-1">
@@ -201,7 +304,7 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
                 value={localDevice}
                 onChange={(e) => setLocalDevice(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-aeris-border bg-[#FAF9F6] text-xs font-mono font-bold text-[#17191C] focus:outline-none focus:border-[#588E75]"
-                placeholder="aeris-esp32-01"
+                placeholder="AERIS-01"
               />
             </div>
           </div>
@@ -224,7 +327,7 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
             <input
               type="range"
               min={300}
-              max={3800}
+              max={3900}
               step={20}
               value={threshold}
               onChange={(e) => onUpdateThreshold(parseInt(e.target.value, 10))}
@@ -232,13 +335,13 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
             />
             <div className="flex justify-between text-[10px] text-aeris-textMuted mt-1">
               <span>Low (300)</span>
-              <span>Nominal (1800)</span>
-              <span>High (3800)</span>
+              <span>Nominal (3200)</span>
+              <span>High (3900)</span>
             </div>
           </div>
 
           <div className="pt-2 text-[11px] text-aeris-textMuted">
-            Hardware hysteresis clears alarm when gas drops below <strong className="text-[#17191C]">1650 ADC</strong>.
+            Hardware hysteresis clears alarm when gas drops below <strong className="text-[#17191C]">{Math.max(100, threshold - 200)} ADC</strong>.
           </div>
         </div>
 
@@ -324,32 +427,38 @@ export const AerisSettingsView: React.FC<AerisSettingsViewProps> = ({
       <div className="bg-white rounded-2xl border border-aeris-border p-6 shadow-card space-y-3">
         <h3 className="text-sm font-bold text-[#17191C] flex items-center space-x-2">
           <Cpu className="w-4 h-4 text-[#588E75]" />
-          <span>ESP32 Hardware Pin Assignment</span>
+          <span>{profile.shortName} Hardware Pin Assignment</span>
         </h3>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
           <div className="p-3 bg-[#FAF9F6] rounded-xl border border-aeris-border">
             <span className="text-aeris-textSecondary block text-[10px] font-semibold">MQ-2 Analog In</span>
-            <strong className="text-sm text-[#17191C]">GPIO 34</strong>
-            <span className="text-[10px] text-aeris-textMuted block mt-0.5">12k/20k Divider</span>
+            <strong className="text-sm text-[#17191C]">{profile.pins.adc}</strong>
+            <span className="text-[10px] text-aeris-textMuted block mt-0.5">{profile.pins.adcNote}</span>
           </div>
 
           <div className="p-3 bg-[#FAF9F6] rounded-xl border border-aeris-border">
             <span className="text-aeris-textSecondary block text-[10px] font-semibold">Green LED</span>
-            <strong className="text-sm text-[#588E75]">GPIO 18</strong>
+            <strong className="text-sm text-[#588E75]">{profile.pins.greenLed}</strong>
             <span className="text-[10px] text-aeris-textMuted block mt-0.5">220Ω Resistor</span>
           </div>
 
           <div className="p-3 bg-[#FAF9F6] rounded-xl border border-aeris-border">
             <span className="text-aeris-textSecondary block text-[10px] font-semibold">Red LED</span>
-            <strong className="text-sm text-[#D14343]">GPIO 19</strong>
+            <strong className="text-sm text-[#D14343]">{profile.pins.redLed}</strong>
             <span className="text-[10px] text-aeris-textMuted block mt-0.5">220Ω Resistor</span>
           </div>
 
           <div className="p-3 bg-[#FAF9F6] rounded-xl border border-aeris-border">
             <span className="text-aeris-textSecondary block text-[10px] font-semibold">Active Buzzer</span>
-            <strong className="text-sm text-[#D14343]">GPIO 23</strong>
+            <strong className="text-sm text-[#D14343]">{profile.pins.buzzer}</strong>
             <span className="text-[10px] text-aeris-textMuted block mt-0.5">2N2222 Transistor</span>
+          </div>
+
+          <div className="p-3 bg-[#FAF9F6] rounded-xl border border-aeris-border">
+            <span className="text-aeris-textSecondary block text-[10px] font-semibold">Serial Output</span>
+            <strong className="text-xs text-[#356396]">{profile.pins.serial}</strong>
+            <span className="text-[10px] text-aeris-textMuted block mt-0.5">Web Serial Port</span>
           </div>
         </div>
       </div>

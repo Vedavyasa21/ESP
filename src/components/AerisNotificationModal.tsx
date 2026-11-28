@@ -1,18 +1,24 @@
 import React from 'react';
 import { Bell, X, Flame, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { BoardType } from '../types';
+import { BOARD_PROFILES } from '../constants';
 
 interface AerisNotificationModalProps {
   isOpen: boolean;
   onClose: () => void;
   isAlarm: boolean;
+  boardType?: BoardType;
 }
 
 export const AerisNotificationModal: React.FC<AerisNotificationModalProps> = ({
   isOpen,
   onClose,
   isAlarm,
+  boardType = 'esp32',
 }) => {
   if (!isOpen) return null;
+
+  const profile = BOARD_PROFILES[boardType];
 
   const notifications = [
     {
@@ -35,8 +41,12 @@ export const AerisNotificationModal: React.FC<AerisNotificationModalProps> = ({
     },
     {
       id: '3',
-      title: 'ESP32 Wi-Fi Connected',
-      desc: 'Hardware client associated with Local Wi-Fi (IP: 192.168.1.85).',
+      title: profile.hasWifi
+        ? `${profile.shortName} Wi-Fi Connected`
+        : `${profile.shortName} USB-UART Ready`,
+      desc: profile.hasWifi
+        ? 'Hardware client associated with Local Wi-Fi (IP: 192.168.1.85).'
+        : `Streaming configured via ${profile.pins.serial} (No Wi-Fi / BLE).`,
       time: '09:45:30 AM',
       type: 'info',
       unread: false,

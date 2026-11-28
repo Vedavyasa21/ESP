@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Wifi,
@@ -11,16 +11,20 @@ import {
   AlertTriangle,
   Info,
 } from 'lucide-react';
-import { ConnectionMode, ConnectionStatus, ESPTelemetry } from '../types';
+import { BoardType, ConnectionMode, ConnectionStatus, ESPTelemetry } from '../types';
+import { BOARD_PROFILES } from '../constants';
 
 interface AerisConnectionModalProps {
   isOpen: boolean;
   onClose: () => void;
   mode: ConnectionMode;
+  boardType: BoardType;
+  portLabel?: string;
   connectionStatus: ConnectionStatus;
   telemetry: ESPTelemetry;
   cloudEndpoint: string;
   deviceId: string;
+  onChangeBoard: (newBoard: BoardType) => void;
   onSelectMode: (newMode: ConnectionMode) => void;
   onConnectUsb: () => void;
   onSaveCloudConfig?: (cloudEndpoint: string, deviceId: string) => void;
@@ -30,21 +34,41 @@ export const AerisConnectionModal: React.FC<AerisConnectionModalProps> = ({
   isOpen,
   onClose,
   mode,
+  boardType,
+  portLabel,
   connectionStatus,
   telemetry,
   cloudEndpoint,
   deviceId,
+  onChangeBoard,
   onSelectMode,
   onConnectUsb,
   onSaveCloudConfig,
 }) => {
+  const profile = BOARD_PROFILES[boardType];
   const [activeTab, setActiveTab] = useState<'wifi' | 'usb' | 'ap' | 'simulation'>(
-    mode === 'usb_serial' ? 'usb' : mode === 'direct_ap' ? 'ap' : mode === 'cloud' ? 'wifi' : 'wifi'
+    !profile.hasWifi
+      ? mode === 'simulation'
+        ? 'simulation'
+        : 'usb'
+      : mode === 'usb_serial'
+      ? 'usb'
+      : mode === 'direct_ap'
+      ? 'ap'
+      : 'wifi'
   );
+  const [stmSnippetKind, setStmSnippetKind] = useState<'stm32duino' | 'hal'>('stm32duino');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedStmCode, setCopiedStmCode] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [editEndpoint, setEditEndpoint] = useState(cloudEndpoint || 'https://gasdetection.vercel.app');
   const [editDeviceId, setEditDeviceId] = useState(deviceId || 'AERIS-01');
+
+  useEffect(() => {
+    if (!profile.hasWifi && (activeTab === 'wifi' || activeTab === 'ap')) {
+      setActiveTab('usb');
+    }
+  }, [profile.hasWifi, activeTab]);
 
   if (!isOpen) return null;
 
@@ -53,93 +77,204 @@ export const AerisConnectionModal: React.FC<AerisConnectionModalProps> = ({
   const cleanEndpoint = editEndpoint.trim().replace(/\/+$/, '');
   const telemetryUrl = `${cleanEndpoint}/api/telemetry`;
 
-  const arduinoWifiSnippet = `// === AERIS ESP32 WI-FI CLOUD SENDER ===
-// Flash this code to your ESP32 in Arduino IDE!
+  const arduinoWifiSnippet = `// === AERIS ESP32 GAS MONITOR (USB SERIAL + WI-FI CLOUD) ===
 #include <WiFi.h>
 #include <WebServer.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 
-// Option 1: Mobile Hotspot (Turn on hotspot on your phone!)
-const char* ssid     = "ESP32_HOTSPOT";  // Wi-Fi Name
-const char* password = "password123";    // Wi-Fi Password
-
-// Option 2: ESP32 Access Point (Always active at 192.168.4.1!)
+const char* ssid     = "ESP32_HOTSPOT";
+const char* password = "password123";
 const char* ap_ssid  = "ESP32_GAS_ALERT";
 const char* ap_pass  = "12345678";
-
 const char* api_url  = "${telemetryUrl}";
 
-#define PIN_MQ2_ADC 34
-#define PIN_LED_GREEN 18
-#define PIN_LED_RED 19
-#define PIN_BUZZER 23
-const int THRESHOLD = 1800;
+#define GAS_ANALOG        32
+#define GAS_DIGITAL       27
+#define BUZZER            26
+#define BUZZER_ACTIVE_LOW 0
+#define USE_DIGITAL_PIN   0
+
+const int THRESHOLD_HIGH = 3200;
+const int THRESHOLD_LOW  = 3000;
+const unsigned long WARMUP_MS = 5000;
 
 WebServer server(80);
+unsigned long startMs = 0;
+unsigned long lastSerialMs = 0;
+unsigned long lastCloudMs = 0;
 int currentVal = 0;
+int digitalVal = 1;
+bool alarmActive = false;
+
+void setBuzzer(bool on) {
+#if BUZZER_ACTIVE_LOW
+  digitalWrite(BUZZER, on ? LOW : HIGH);
+#else
+  digitalWrite(BUZZER, on ? HIGH : LOW);
+#endif
+}
+
+int readGasAvg() {
+  long sum = 0;
+  for (int i = 0; i < 16; i++) {
+    sum += analogRead(GAS_ANALOG);
+    delayMicroseconds(250);
+  }
+  return (int)(sum / 16);
+}
 
 void handleApi() {
   server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.send(200, "application/json", "{\\"val\\":" + String(currentVal) + ",\\"threshold\\":1800}");
+  String json = "{\\"adc\\":" + String(currentVal) +
+                ",\\"threshold\\":" + String(THRESHOLD_HIGH) +
+                ",\\"thresholdLow\\":" + String(THRESHOLD_LOW) +
+                ",\\"alarm\\":" + String(alarmActive ? "true" : "false") +
+                ",\\"ready\\":" + String((millis() - startMs >= WARMUP_MS) ? "true" : "false") + "}";
+  server.send(200, "application/json", json);
 }
 
 void setup() {
   Serial.begin(115200);
-  pinMode(PIN_MQ2_ADC, INPUT);
-  pinMode(PIN_LED_GREEN, OUTPUT);
-  pinMode(PIN_LED_RED, OUTPUT);
-  pinMode(PIN_BUZZER, OUTPUT);
+  pinMode(GAS_ANALOG, INPUT);
+  pinMode(GAS_DIGITAL, INPUT_PULLUP);
+  pinMode(BUZZER, OUTPUT);
+  setBuzzer(false);
+
   analogReadResolution(12);
+  analogSetPinAttenuation(GAS_ANALOG, ADC_11db);
 
   WiFi.mode(WIFI_AP_STA);
-  WiFi.softAP(ap_ssid, ap_pass); // Starts http://192.168.4.1
-  WiFi.begin(ssid, password);    // Connects to phone hotspot
+  WiFi.softAP(ap_ssid, ap_pass);
+  WiFi.begin(ssid, password);
 
   server.on("/api", HTTP_GET, handleApi);
   server.begin();
-  Serial.println("Wi-Fi Started! AP: ESP32_GAS_ALERT (192.168.4.1)");
+  startMs = millis();
 }
 
 void loop() {
   server.handleClient();
-  long sum = 0;
-  for (int i = 0; i < 15; i++) { sum += analogRead(PIN_MQ2_ADC); delay(4); }
-  currentVal = sum / 15;
-  bool isAlarm = (currentVal >= THRESHOLD);
+  unsigned long now = millis();
+  bool ready = (now - startMs) >= WARMUP_MS;
 
-  digitalWrite(PIN_LED_RED, isAlarm ? HIGH : LOW);
-  digitalWrite(PIN_LED_GREEN, isAlarm ? LOW : HIGH);
-  digitalWrite(PIN_BUZZER, isAlarm ? HIGH : LOW);
+  currentVal = readGasAvg();
+  digitalVal = digitalRead(GAS_DIGITAL);
 
-  // Serial Monitor Output
-  Serial.printf("[READING] val: %d | Status: %s\\n", currentVal, isAlarm ? "ALARM" : "SAFE");
+  bool digitalTrip = (USE_DIGITAL_PIN == 1) && (digitalVal == LOW);
+  if (ready) {
+    if (!alarmActive && (currentVal >= THRESHOLD_HIGH || digitalTrip)) {
+      alarmActive = true;
+    } else if (alarmActive && currentVal < THRESHOLD_LOW && !digitalTrip) {
+      alarmActive = false;
+    }
+  }
 
-  // Post to Vercel Cloud
-  if (WiFi.status() == WL_CONNECTED) {
+  setBuzzer(ready && alarmActive);
+
+  if (now - lastSerialMs >= 250) {
+    lastSerialMs = now;
+    float pinV = (currentVal / 4095.0f) * 3.3f;
+    Serial.printf("{\\"board\\":\\"esp32\\",\\"adc\\":%d,\\"digital\\":%d,\\"pinVoltage\\":%.2f,\\"threshold\\":%d,\\"thresholdLow\\":%d,\\"alarm\\":%s,\\"ready\\":%s,\\"buzzer\\":%s}\\n",
+                  currentVal, digitalVal, pinV, THRESHOLD_HIGH, THRESHOLD_LOW,
+                  alarmActive ? "true" : "false", ready ? "true" : "false", alarmActive ? "true" : "false");
+  }
+
+  if (WiFi.status() == WL_CONNECTED && (now - lastCloudMs >= 2000)) {
+    lastCloudMs = now;
     WiFiClientSecure client;
     client.setInsecure();
     client.setTimeout(2500);
-
     HTTPClient http;
     if (http.begin(client, api_url)) {
       http.addHeader("Content-Type", "application/json");
       String json = "{\\"deviceId\\":\\"${editDeviceId}\\",\\"adc\\":" + String(currentVal) +
-                    ",\\"val\\":" + String(currentVal) +
-                    ",\\"threshold\\":" + String(THRESHOLD) +
-                    ",\\"alarm\\":" + String(isAlarm ? "true" : "false") +
-                    ",\\"ready\\":true}";
+                    ",\\"threshold\\":" + String(THRESHOLD_HIGH) +
+                    ",\\"thresholdLow\\":" + String(THRESHOLD_LOW) +
+                    ",\\"alarm\\":" + String(alarmActive ? "true" : "false") +
+                    ",\\"ready\\":" + String(ready ? "true" : "false") +
+                    ",\\"buzzer\\":" + String(alarmActive ? "true" : "false") + "}";
       http.POST(json);
       http.end();
     }
   }
-  delay(1500);
+  delay(20);
 }`;
+
+  const stm32ArduinoSnippet = `// === AERIS STM32C031C6TC USB SERIAL FIRMWARE (STM32duino) ===
+// Target: STM32C031C6TC / NUCLEO-C031C6 (No Wi-Fi / No BLE)
+// Serial: USART2 (PA2 TX / PA3 RX via ST-Link VCP or USB-TTL @ 115200 baud)
+#define PIN_MQ2_ADC    PA0
+#define PIN_LED_GREEN  PA5
+#define PIN_LED_RED    PA6
+#define PIN_BUZZER     PA7
+const int THRESHOLD_HIGH = 1800;
+const int THRESHOLD_LOW  = 1650;
+
+bool alarmActive = false;
+
+void setup() {
+  Serial.begin(115200);
+  analogReadResolution(12); // STM32C031C6 12-bit ADC (0 - 4095)
+  pinMode(PIN_LED_GREEN, OUTPUT);
+  pinMode(PIN_LED_RED, OUTPUT);
+  pinMode(PIN_BUZZER, OUTPUT);
+}
+
+void loop() {
+  long sum = 0;
+  for (int i = 0; i < 16; i++) { sum += analogRead(PIN_MQ2_ADC); delay(2); }
+  int adc = (int)(sum / 16);
+
+  if (!alarmActive && adc >= THRESHOLD_HIGH) alarmActive = true;
+  else if (alarmActive && adc < THRESHOLD_LOW) alarmActive = false;
+
+  digitalWrite(PIN_LED_GREEN, alarmActive ? LOW : HIGH);
+  digitalWrite(PIN_LED_RED, alarmActive ? HIGH : LOW);
+  digitalWrite(PIN_BUZZER, alarmActive ? HIGH : LOW);
+
+  Serial.print("{\\"board\\":\\"stm32c031c6\\",\\"adc\\":");
+  Serial.print(adc);
+  Serial.print(",\\"threshold\\":1800,\\"alarm\\":");
+  Serial.print(alarmActive ? "true" : "false");
+  Serial.println(",\\"ready\\":true}");
+  delay(250);
+}`;
+
+  const stm32HalSnippet = `/* === AERIS STM32C031C6TC HAL C LOOP (STM32CubeIDE) ===
+ * ADC1: PA0 (IN0, 12-bit) | USART2: PA2/PA3 @ 115200 | GPIO: PA5/PA6/PA7
+ */
+uint32_t sum = 0;
+for (int i = 0; i < 16; i++) {
+  HAL_ADC_Start(&hadc1);
+  if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK) {
+    sum += HAL_ADC_GetValue(&hadc1);
+  }
+}
+int adc = (int)(sum / 16);
+if (!alarmActive && adc >= 1800) alarmActive = 1;
+else if (alarmActive && adc < 1650) alarmActive = 0;
+
+HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, alarmActive ? GPIO_PIN_RESET : GPIO_PIN_SET);
+HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6 | GPIO_PIN_7, alarmActive ? GPIO_PIN_SET : GPIO_PIN_RESET);
+
+char msg[128];
+int len = snprintf(msg, sizeof(msg),
+  "{\\"board\\":\\"stm32c031c6\\",\\"adc\\":%d,\\"threshold\\":1800,\\"alarm\\":%s,\\"ready\\":true}\\r\\n",
+  adc, alarmActive ? "true" : "false");
+HAL_UART_Transmit(&huart2, (uint8_t*)msg, len, 100);
+HAL_Delay(250);`;
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(arduinoWifiSnippet);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2500);
+  };
+
+  const handleCopyStmCode = () => {
+    navigator.clipboard.writeText(stmSnippetKind === 'stm32duino' ? stm32ArduinoSnippet : stm32HalSnippet);
+    setCopiedStmCode(true);
+    setTimeout(() => setCopiedStmCode(false), 2500);
   };
 
   const handleCopyUrl = () => {
@@ -149,6 +284,7 @@ void loop() {
   };
 
   const handleActivateWifiCloud = () => {
+    if (!profile.hasWifi) return;
     if (onSaveCloudConfig) {
       onSaveCloudConfig(editEndpoint, editDeviceId);
     }
@@ -167,10 +303,12 @@ void loop() {
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-[#1A1D20]">
-                ESP32 Hardware Connection Hub
+                {profile.shortName} Hardware Connection Hub
               </h2>
               <p className="text-xs text-[#8A8F95] font-medium">
-                Choose how your ESP32 streams telemetry to this dashboard
+                {profile.hasWifi
+                  ? `Choose how your ${profile.shortName} streams telemetry to this dashboard`
+                  : `${profile.name} has no Wi-Fi/Bluetooth — connect via USB Serial (UART / ST-Link VCP)`}
               </p>
             </div>
           </div>
@@ -182,22 +320,39 @@ void loop() {
           </button>
         </div>
 
-        {/* Tab Navigation */}
-        <div className="grid grid-cols-4 bg-[#EDE8DF] p-1.5 mx-6 mt-5 rounded-2xl shrink-0 gap-1 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setActiveTab('wifi')}
-            className={`py-2 px-3 rounded-xl flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
-              activeTab === 'wifi'
-                ? 'bg-white text-[#1A1D20] shadow-sm'
-                : 'text-[#6C7177] hover:text-[#1A1D20]'
-            }`}
-          >
-            <Wifi className="w-3.5 h-3.5 text-[#4E8168]" />
-            <span className="hidden sm:inline">Wi-Fi Cloud</span>
-            <span className="sm:hidden">Wi-Fi</span>
-          </button>
+        {/* Target MCU Selector Bar */}
+        <div className="px-6 pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#6C7177]">
+            Target Hardware Board:
+          </span>
+          <div className="grid grid-cols-2 bg-[#EDE8DF] p-1 rounded-xl gap-1 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => onChangeBoard('esp32')}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                boardType === 'esp32'
+                  ? 'bg-white text-[#1A1D20] shadow-xs'
+                  : 'text-[#6C7177] hover:text-[#1A1D20]'
+              }`}
+            >
+              ESP32 DevKit (Wi-Fi + USB)
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeBoard('stm32c031c6')}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                boardType === 'stm32c031c6'
+                  ? 'bg-white text-[#1A1D20] shadow-xs'
+                  : 'text-[#6C7177] hover:text-[#1A1D20]'
+              }`}
+            >
+              STM32C031C6TC (USB/UART Only)
+            </button>
+          </div>
+        </div>
 
+        {/* Tab Navigation */}
+        <div className="grid grid-cols-4 bg-[#EDE8DF] p-1.5 mx-6 mt-3 rounded-2xl shrink-0 gap-1 text-xs font-bold">
           <button
             type="button"
             onClick={() => setActiveTab('usb')}
@@ -214,10 +369,28 @@ void loop() {
 
           <button
             type="button"
+            onClick={() => setActiveTab('wifi')}
+            className={`py-2 px-3 rounded-xl flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
+              activeTab === 'wifi'
+                ? 'bg-white text-[#1A1D20] shadow-sm'
+                : !profile.hasWifi
+                ? 'text-[#9A9E9F] opacity-65'
+                : 'text-[#6C7177] hover:text-[#1A1D20]'
+            }`}
+          >
+            <Wifi className="w-3.5 h-3.5 text-[#4E8168]" />
+            <span className="hidden sm:inline">Wi-Fi Cloud</span>
+            <span className="sm:hidden">Wi-Fi</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('ap')}
             className={`py-2 px-3 rounded-xl flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
               activeTab === 'ap'
                 ? 'bg-white text-[#1A1D20] shadow-sm'
+                : !profile.hasWifi
+                ? 'text-[#9A9E9F] opacity-65'
                 : 'text-[#6C7177] hover:text-[#1A1D20]'
             }`}
           >
@@ -244,7 +417,27 @@ void loop() {
         {/* Tab Content Body */}
         <div className="p-6 overflow-y-auto flex-1 space-y-5 text-xs">
           {/* TAB 1: WI-FI CLOUD SYNC */}
-          {activeTab === 'wifi' && (
+          {activeTab === 'wifi' && !profile.hasWifi && (
+            <div className="p-5 rounded-2xl bg-[#FFF8EE] border border-[#F0DDC0] text-[#8C5D1F] space-y-3">
+              <div className="flex items-center space-x-2 font-extrabold text-sm">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <span>Wi-Fi & Bluetooth Unavailable on {profile.name}</span>
+              </div>
+              <p className="leading-relaxed">
+                The <strong>STM32C031C6TC</strong> is an ARM Cortex-M0+ microcontroller with <strong>no built-in Wi-Fi or Bluetooth hardware</strong>.
+                Use the <strong>USB Serial</strong> tab to stream live 12-bit ADC data over UART / ST-Link VCP at 115200 baud.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('usb')}
+                className="px-4 py-2 rounded-xl bg-[#1A1D20] text-white font-bold cursor-pointer hover:bg-black transition-colors"
+              >
+                Go to USB Serial Setup
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'wifi' && profile.hasWifi && (
             <div className="space-y-4">
               {/* Status Banner */}
               <div
@@ -360,7 +553,6 @@ void loop() {
                   </button>
                 </div>
 
-                {/* Pre-configured Credentials Card */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-xl bg-[#F7F5F0] border border-[#EBE5DB]">
                   <div className="space-y-1">
                     <span className="text-[10px] font-bold text-[#8A8F95] uppercase block">
@@ -421,12 +613,14 @@ void loop() {
                   />
                   <div>
                     <div className="font-extrabold text-xs">
-                      {isUsbOnline ? 'USB Serial Connected (COM8 Active)' : 'USB Serial Ready'}
+                      {isUsbOnline
+                        ? `USB Serial Connected (${portLabel || 'Active'})`
+                        : `${profile.shortName} USB Serial Ready`}
                     </div>
                     <div className="text-[11px] opacity-80 mt-0.5">
                       {isUsbOnline
                         ? `Live reading: ${telemetry.adc} ADC · Web Serial 115200 Baud`
-                        : 'Plug in ESP32 via USB cable and stream directly without any Wi-Fi setup.'}
+                        : `Plug in ${profile.shortName} (${profile.pins.serial}) and stream directly without Wi-Fi.`}
                     </div>
                   </div>
                 </div>
@@ -446,18 +640,72 @@ void loop() {
                 </button>
               </div>
 
+              {boardType === 'stm32c031c6' && (
+                <div className="bg-white p-5 rounded-2xl border border-[#E6E0D4] space-y-3 leading-relaxed text-[#4A4F55]">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <h4 className="font-extrabold text-[#1A1D20] text-xs uppercase tracking-wider">
+                      STM32C031C6TC Wiring & Firmware (No Wi-Fi / BLE)
+                    </h4>
+                    <div className="flex items-center space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setStmSnippetKind('stm32duino')}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                          stmSnippetKind === 'stm32duino'
+                            ? 'bg-[#1A1D20] text-white'
+                            : 'bg-[#F2EDE4] text-[#4A4F55]'
+                        }`}
+                      >
+                        Arduino (STM32duino)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStmSnippetKind('hal')}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                          stmSnippetKind === 'hal'
+                            ? 'bg-[#1A1D20] text-white'
+                            : 'bg-[#F2EDE4] text-[#4A4F55]'
+                        }`}
+                      >
+                        STM32Cube HAL C
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyStmCode}
+                        className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-[#EFF5F1] text-[#4E8168] hover:bg-[#E3EDE6] font-bold text-[10px] cursor-pointer"
+                      >
+                        {copiedStmCode ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedStmCode ? 'Copied!' : 'Copy Code'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-[#F7F5F0] border border-[#EBE5DB] text-[11px] font-mono">
+                    <div><span className="text-[#8A8F95] block text-[9px]">MQ-2 ADC (12-bit)</span><strong>PA0 (ADC_IN0)</strong></div>
+                    <div><span className="text-[#8A8F95] block text-[9px]">Green LED</span><strong>PA5</strong></div>
+                    <div><span className="text-[#8A8F95] block text-[9px]">Red LED / Buzzer</span><strong>PA6 / PA7</strong></div>
+                    <div><span className="text-[#8A8F95] block text-[9px]">UART @ 115200</span><strong>PA2 TX / PA3 RX</strong></div>
+                  </div>
+
+                  <p className="text-[11px]">
+                    <strong>STM32C031C6TC Note:</strong> Because STM32C031C6TC has no native USB peripheral, Wi-Fi, or Bluetooth, connect via a <strong>NUCLEO-C031C6 ST-Link Virtual COM Port</strong> or wire a <strong>USB-to-TTL adapter</strong> (CH340/CP2102/FTDI) to <code>PA2 (TX)</code> / <code>PA3 (RX)</code> at <strong>115200 baud</strong>.
+                    Ready-to-flash files are in <code>firmware/stm32_c031c6/</code>.
+                  </p>
+                </div>
+              )}
+
               <div className="bg-white p-5 rounded-2xl border border-[#E6E0D4] space-y-3 leading-relaxed text-[#4A4F55]">
                 <h4 className="font-extrabold text-[#1A1D20] text-xs uppercase tracking-wider">
                   How USB Serial Works:
                 </h4>
                 <p>
-                  Web Serial API connects your browser directly to your ESP32's micro-USB / USB-C port at <strong>115200 baud</strong>.
-                  No internet connection or router required.
+                  Web Serial API connects your browser directly to your {profile.shortName}'s serial COM port at <strong>115200 baud</strong>.
+                  Accepts JSON (<code>{`{"adc":842,"threshold":1800,"alarm":false}`}</code>), <code>ADC: 842</code>, or plain integers. No internet connection or router required.
                 </p>
                 <div className="p-3 bg-[#EFF5F1] border border-[#D5E4D9] rounded-xl flex items-start space-x-2 text-[#2D563E]">
                   <Info className="w-4 h-4 shrink-0 mt-0.5" />
                   <span className="text-[11px]">
-                    Supported on Chromium browsers (Google Chrome, Microsoft Edge, Opera, Brave). On macOS/Windows/Linux.
+                    Supported on Chromium browsers (Google Chrome, Microsoft Edge, Opera, Brave) on macOS/Windows/Linux.
                   </span>
                 </div>
               </div>
@@ -465,7 +713,19 @@ void loop() {
           )}
 
           {/* TAB 3: LOCAL SOFTAP (192.168.4.1) */}
-          {activeTab === 'ap' && (
+          {activeTab === 'ap' && !profile.hasWifi && (
+            <div className="p-5 rounded-2xl bg-[#FFF8EE] border border-[#F0DDC0] text-[#8C5D1F] space-y-3">
+              <div className="flex items-center space-x-2 font-extrabold text-sm">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <span>Local SoftAP Requires Wi-Fi Hardware</span>
+              </div>
+              <p className="leading-relaxed">
+                <strong>{profile.name}</strong> does not include Wi-Fi or Bluetooth. Please use <strong>USB Serial</strong> to stream sensor telemetry.
+              </p>
+            </div>
+          )}
+
+          {activeTab === 'ap' && profile.hasWifi && (
             <div className="space-y-4">
               <div className="bg-white p-5 rounded-2xl border border-[#E6E0D4] space-y-3 leading-relaxed text-[#4A4F55]">
                 <div className="flex items-center space-x-2 text-[#C97A3E]">
@@ -518,8 +778,8 @@ void loop() {
                   </h4>
                 </div>
                 <p>
-                  Demonstrate the full AERIS Gas Leakage platform without requiring any physical ESP32 or sensors connected.
-                  You can toggle safe values (842 ADC) or trigger real hazard alarms (2260 ADC) with industrial sound alerts.
+                  Demonstrate the full AERIS Gas Leakage platform without requiring any physical {profile.shortName} or sensors connected.
+                  You can toggle safe values (2815 ADC) or trigger real hazard alarms (3550 ADC) with industrial sound alerts.
                 </p>
                 <button
                   onClick={() => {
@@ -538,7 +798,8 @@ void loop() {
         {/* Footer */}
         <div className="px-6 py-4 bg-white border-t border-[#ECE6DC] flex items-center justify-between shrink-0">
           <div className="text-[11px] text-[#8A8F95]">
-            Current mode: <strong className="text-[#1A1D20] uppercase font-bold">{mode}</strong>
+            Board: <strong className="text-[#1A1D20] uppercase font-bold">{profile.shortName}</strong> · Mode:{' '}
+            <strong className="text-[#1A1D20] uppercase font-bold">{mode}</strong>
           </div>
           <button
             onClick={onClose}

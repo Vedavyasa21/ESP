@@ -9,12 +9,15 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { ConnectionStatus } from '../types';
+import { BoardType, ConnectionMode, ConnectionStatus } from '../types';
+import { BOARD_PROFILES } from '../constants';
 
 interface AerisSidebarProps {
   currentTab: string;
   onTabChange: (tab: string) => void;
   connectionStatus: ConnectionStatus;
+  boardType?: BoardType;
+  mode?: ConnectionMode;
   deviceId?: string;
   deviceIp?: string;
   onOpenDeviceInfo?: () => void;
@@ -28,6 +31,8 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
   currentTab,
   onTabChange,
   connectionStatus,
+  boardType = 'esp32',
+  mode = 'simulation',
   deviceId = 'AERIS-01',
   deviceIp = '192.168.1.85',
   onOpenDeviceInfo,
@@ -37,6 +42,7 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
   onToggleMute,
 }) => {
   const isOnline = connectionStatus === 'connected';
+  const profile = BOARD_PROFILES[boardType];
 
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: Home },
@@ -125,7 +131,7 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
                     : 'bg-[#FAF8F5] hover:bg-white text-aeris-textSecondary'
                 }`}
               >
-                Normal (842)
+                Normal (2815)
               </button>
               <button
                 onClick={() => onSetPreset('screenshot_alert')}
@@ -135,7 +141,7 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
                     : 'bg-[#FAF8F5] hover:bg-white text-aeris-textSecondary'
                 }`}
               >
-                Alert (2260)
+                Alert (3550)
               </button>
             </div>
 
@@ -147,7 +153,7 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
                   : 'bg-[#FAF8F5] hover:bg-white text-aeris-textSecondary'
               }`}
             >
-              ESP32 Live Stream
+              {profile.shortName} Live Stream
             </button>
           </div>
         )}
@@ -155,7 +161,7 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
         {/* Bottom Device Online Card */}
         <button
           onClick={onOpenDeviceInfo}
-          title="Click to view hardware connection info"
+          title="Click to switch target board or configure connection"
           className="w-full bg-white rounded-3xl border border-aeris-border p-5 shadow-card text-left transition-all hover:shadow-md cursor-pointer group"
         >
           <div className="flex items-center space-x-2">
@@ -173,10 +179,14 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
 
           <div className="mt-2.5 space-y-0.5">
             <div className="text-sm font-extrabold text-[#1A1D20]">{deviceId}</div>
-            <div className="text-xs text-aeris-textMuted font-medium">ESP32 DevKit</div>
-            <div className="text-xs text-aeris-textMuted font-medium">Local Wi-Fi</div>
+            <div className="text-xs text-aeris-textMuted font-medium">{profile.name}</div>
+            <div className="text-xs text-aeris-textMuted font-medium">
+              {profile.hasWifi && mode !== 'usb_serial'
+                ? 'Local Wi-Fi'
+                : 'UART / USB VCP (No Wi-Fi)'}
+            </div>
             <div className="text-xs text-aeris-textMuted font-medium tabular-nums">
-              {deviceIp}
+              {profile.hasWifi && mode !== 'usb_serial' ? deviceIp : '115200 baud'}
             </div>
           </div>
         </button>

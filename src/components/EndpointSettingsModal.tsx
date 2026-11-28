@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { X, Flame, RefreshCcw, Check, HelpCircle, Cloud, Radio, Sparkles } from 'lucide-react';
 import { simulator } from '../services/espClient';
-import { ConnectionMode } from '../types';
+import { BoardType, ConnectionMode } from '../types';
+import { BOARD_PROFILES } from '../constants';
 
 interface EndpointSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   mode: ConnectionMode;
+  boardType?: BoardType;
   directEndpoint: string;
   cloudEndpoint: string;
   deviceId: string;
@@ -24,6 +26,7 @@ export const EndpointSettingsModal: React.FC<EndpointSettingsModalProps> = ({
   isOpen,
   onClose,
   mode,
+  boardType = 'esp32',
   directEndpoint,
   cloudEndpoint,
   deviceId,
@@ -31,6 +34,7 @@ export const EndpointSettingsModal: React.FC<EndpointSettingsModalProps> = ({
   onSaveConfig,
 }) => {
   const [selectedMode, setSelectedMode] = useState<ConnectionMode>(mode);
+  const profile = BOARD_PROFILES[boardType];
   const [tempDirectEndpoint, setTempDirectEndpoint] = useState(directEndpoint);
   const [tempCloudEndpoint, setTempCloudEndpoint] = useState(cloudEndpoint);
   const [tempDeviceId, setTempDeviceId] = useState(deviceId);
@@ -109,30 +113,40 @@ export const EndpointSettingsModal: React.FC<EndpointSettingsModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setSelectedMode('direct_ap')}
+                disabled={!profile.hasWifi}
+                onClick={() => profile.hasWifi && setSelectedMode('direct_ap')}
                 className={`p-2.5 rounded border text-left flex flex-col justify-between transition-colors ${
-                  selectedMode === 'direct_ap'
+                  !profile.hasWifi
+                    ? 'border-aeris-border bg-gray-100 text-aeris-secondary opacity-50 cursor-not-allowed'
+                    : selectedMode === 'direct_ap'
                     ? 'border-aeris-accent bg-aeris-accentLight/40 text-aeris-primary font-medium'
                     : 'border-aeris-border bg-white text-aeris-secondary hover:bg-aeris-surface'
                 }`}
               >
                 <Radio className="w-4 h-4 mb-1 text-aeris-accent" />
                 <span className="text-[11px]">Direct AP</span>
-                <span className="text-[9px] text-aeris-secondary">192.168.4.1</span>
+                <span className="text-[9px] text-aeris-secondary">
+                  {profile.hasWifi ? '192.168.4.1' : 'No Wi-Fi'}
+                </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setSelectedMode('cloud')}
+                disabled={!profile.hasWifi}
+                onClick={() => profile.hasWifi && setSelectedMode('cloud')}
                 className={`p-2.5 rounded border text-left flex flex-col justify-between transition-colors ${
-                  selectedMode === 'cloud'
+                  !profile.hasWifi
+                    ? 'border-aeris-border bg-gray-100 text-aeris-secondary opacity-50 cursor-not-allowed'
+                    : selectedMode === 'cloud'
                     ? 'border-aeris-accent bg-aeris-accentLight/40 text-aeris-primary font-medium'
                     : 'border-aeris-border bg-white text-aeris-secondary hover:bg-aeris-surface'
                 }`}
               >
                 <Cloud className="w-4 h-4 mb-1 text-aeris-accent" />
                 <span className="text-[11px]">Cloud API</span>
-                <span className="text-[9px] text-aeris-secondary">Vercel/FCM</span>
+                <span className="text-[9px] text-aeris-secondary">
+                  {profile.hasWifi ? 'Vercel/FCM' : 'No Wi-Fi'}
+                </span>
               </button>
             </div>
           </div>

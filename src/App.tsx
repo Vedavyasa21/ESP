@@ -21,13 +21,14 @@ import { EndpointSettingsModal } from './components/EndpointSettingsModal';
 import { AerisConnectionModal } from './components/AerisConnectionModal';
 
 import {
+  BoardType,
   ESPTelemetry,
   ConnectionStatus,
   ConnectionMode,
   ReadingHistoryPoint,
   InferredHardwareState,
 } from './types';
-import { DEFAULT_ESP32_CONFIG } from './constants';
+import { BOARD_PROFILES, DEFAULT_ESP32_CONFIG } from './constants';
 import {
   fetchEspTelemetry,
   deriveHardwareStates,
@@ -46,8 +47,17 @@ export const App: React.FC = () => {
   const [isAlarmPopupDismissed, setIsAlarmPopupDismissed] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
 
-  // Connectivity & Architecture State
+  // Target Hardware & Connectivity State
+  const [boardType, setBoardType] = useState<BoardType>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem('aeris_board_type');
+      if (saved === 'stm32c031c6' || saved === 'esp32') return saved;
+    }
+    return 'esp32';
+  });
+  const [portLabel, setPortLabel] = useState<string>('USB Serial (115200)');
   const [mode, setMode] = useState<ConnectionMode>('simulation');
+  const boardProfile = BOARD_PROFILES[boardType];
   const [directEndpoint, setDirectEndpoint] = useState<string>(DEFAULT_ESP32_CONFIG.endpoint);
   const [cloudEndpoint, setCloudEndpoint] = useState<string>(
     typeof window !== 'undefined' && window.location.origin.includes('vercel.app')
@@ -70,11 +80,11 @@ export const App: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  // Telemetry State
+  // Telemetry State (calibrated to 3200 trip / 3000 clear for MQ-2 baseline ~2815)
   const [telemetry, setTelemetry] = useState<ESPTelemetry>({
-    adc: 842,
-    threshold: 1800,
-    thresholdLow: 1650,
+    adc: 2815,
+    threshold: 3200,
+    thresholdLow: 3000,
     alarm: false,
     ready: true,
   });
@@ -82,13 +92,13 @@ export const App: React.FC = () => {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(new Date());
   const [lastSerialLine, setLastSerialLine] = useState<string>('');
   const [history, setHistory] = useState<ReadingHistoryPoint[]>([
-    { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 980, threshold: 1800 },
-    { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 1250, threshold: 1800 },
-    { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 1120, threshold: 1800 },
-    { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 1420, threshold: 1800 },
-    { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 1180, threshold: 1800 },
-    { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 1100, threshold: 1800 },
-    { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 842, threshold: 1800 },
+    { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 2740, threshold: 3200 },
+    { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 2790, threshold: 3200 },
+    { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 2820, threshold: 3200 },
+    { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 2845, threshold: 3200 },
+    { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 2810, threshold: 3200 },
+    { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 2805, threshold: 3200 },
+    { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 2815, threshold: 3200 },
   ]);
 
   const isPollingRef = useRef<boolean>(false);
@@ -97,7 +107,8 @@ export const App: React.FC = () => {
   // Derive hardware state
   const hardwareState: InferredHardwareState = deriveHardwareStates(
     telemetry,
-    connectionStatus === 'connected'
+    connectionStatus === 'connected',
+    boardType
   );
 
   const isAlarm = telemetry.alarm;
@@ -218,8 +229,9 @@ export const App: React.FC = () => {
 
   // Flashing Browser Tab Title during Alarm
   useEffect(() => {
+    const defaultTitle = `AERIS · ${boardProfile.shortName} Gas Monitor`;
     if (!telemetry.alarm) {
-      document.title = 'AERIS · ESP32 Gas Monitor';
+      document.title = defaultTitle;
       return;
     }
     let flag = false;
@@ -231,9 +243,9 @@ export const App: React.FC = () => {
     }, 700);
     return () => {
       clearInterval(titleInterval);
-      document.title = 'AERIS · ESP32 Gas Monitor';
+      document.title = defaultTitle;
     };
-  }, [telemetry.alarm, telemetry.adc]);
+  }, [telemetry.alarm, telemetry.adc, boardProfile.shortName]);
 
   // Audio Alerts: Loud siren loop when alarm active and not muted
   useEffect(() => {
@@ -249,6 +261,7 @@ export const App: React.FC = () => {
 
   // Interactive Threshold Change
   const handleUpdateThreshold = (newThresh: number) => {
+    webSerialClient.setThreshold(newThresh);
     setTelemetry((prev) => {
       const isNowAlarm = prev.adc >= newThresh;
       return {
@@ -260,44 +273,55 @@ export const App: React.FC = () => {
     });
   };
 
+  // Switch Target Board Profile (ESP32 vs STM32C031C6TC)
+  const handleBoardChange = (newBoard: BoardType) => {
+    setBoardType(newBoard);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('aeris_board_type', newBoard);
+    }
+    if (!BOARD_PROFILES[newBoard].hasWifi && (mode === 'cloud' || mode === 'direct_ap')) {
+      setMode('simulation');
+    }
+  };
+
   // Switch screenshot presets
   const handleSetPreset = (preset: 'screenshot_normal' | 'screenshot_alert' | 'dynamic') => {
     setDemoPreset(preset);
     if (preset === 'screenshot_normal') {
       setMode('simulation');
       setTelemetry({
-        adc: 842,
-        threshold: 1800,
-        thresholdLow: 1650,
+        adc: 2815,
+        threshold: 3200,
+        thresholdLow: 3000,
         alarm: false,
         ready: true,
       });
       setHistory([
-        { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 980, threshold: 1800 },
-        { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 1250, threshold: 1800 },
-        { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 1120, threshold: 1800 },
-        { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 1420, threshold: 1800 },
-        { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 1180, threshold: 1800 },
-        { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 1100, threshold: 1800 },
-        { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 842, threshold: 1800 },
+        { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 2740, threshold: 3200 },
+        { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 2790, threshold: 3200 },
+        { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 2820, threshold: 3200 },
+        { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 2845, threshold: 3200 },
+        { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 2810, threshold: 3200 },
+        { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 2805, threshold: 3200 },
+        { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 2815, threshold: 3200 },
       ]);
     } else if (preset === 'screenshot_alert') {
       setMode('simulation');
       setTelemetry({
-        adc: 2260,
-        threshold: 1800,
-        thresholdLow: 1650,
+        adc: 3550,
+        threshold: 3200,
+        thresholdLow: 3000,
         alarm: true,
         ready: true,
       });
       setHistory([
-        { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 1100, threshold: 1800 },
-        { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 1280, threshold: 1800 },
-        { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 1450, threshold: 1800 },
-        { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 1820, threshold: 1800 },
-        { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 2100, threshold: 1800 },
-        { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 2280, threshold: 1800 },
-        { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 2260, threshold: 1800 },
+        { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 2800, threshold: 3200 },
+        { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 2920, threshold: 3200 },
+        { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 3080, threshold: 3200 },
+        { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 3240, threshold: 3200 },
+        { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 3410, threshold: 3200 },
+        { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 3590, threshold: 3200 },
+        { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 3550, threshold: 3200 },
       ]);
     }
   };
@@ -312,11 +336,15 @@ export const App: React.FC = () => {
     handleSetPreset('screenshot_normal');
   };
 
-  // Connect via Web Serial (COM8) directly over USB
+  // Connect via Web Serial directly over USB (ESP32 or STM32 ST-Link/USB-TTL)
   const handleConnectUsbSerial = async () => {
     try {
-      await webSerialClient.connect(
+      const portMeta = await webSerialClient.connect(
         (data) => {
+          if (data.board) {
+            setBoardType((prev) => (prev !== data.board ? data.board! : prev));
+          }
+          webSerialClient.setThreshold(data.threshold);
           setTelemetry(data);
           setConnectionStatus('connected');
           setLastUpdatedAt(new Date());
@@ -330,6 +358,10 @@ export const App: React.FC = () => {
           setLastSerialLine(raw);
         }
       );
+      setPortLabel(portMeta.label);
+      if (portMeta.isStm32Likely) {
+        handleBoardChange('stm32c031c6');
+      }
       setMode('usb_serial');
       setDemoPreset('dynamic');
     } catch (err) {
@@ -345,12 +377,16 @@ export const App: React.FC = () => {
     newDevice: string,
     newInterval: number
   ) => {
-    setMode(newMode);
+    const safeMode =
+      !boardProfile.hasWifi && (newMode === 'cloud' || newMode === 'direct_ap')
+        ? 'simulation'
+        : newMode;
+    setMode(safeMode);
     setDirectEndpoint(newDirect);
     setCloudEndpoint(newCloud);
     setDeviceId(newDevice);
     setPollIntervalMs(newInterval);
-    if (newMode !== 'simulation') {
+    if (safeMode !== 'simulation') {
       setDemoPreset('dynamic');
     }
   };
@@ -362,6 +398,8 @@ export const App: React.FC = () => {
         currentTab={currentTab}
         onTabChange={(tab) => setCurrentTab(tab)}
         connectionStatus={connectionStatus}
+        boardType={boardType}
+        mode={mode}
         deviceId={deviceId}
         deviceIp="192.168.1.85"
         onOpenDeviceInfo={() => setIsConnectionModalOpen(true)}
@@ -389,6 +427,8 @@ export const App: React.FC = () => {
               {/* Header Bar */}
               <AerisHeaderBar
                 connectionStatus={connectionStatus}
+                boardType={boardType}
+                portLabel={portLabel}
                 mode={mode}
                 isCloudOnline={Boolean(telemetry.deviceOnline)}
                 isMuted={isMuted}
@@ -398,6 +438,10 @@ export const App: React.FC = () => {
                 onOpenNotifications={() => setIsNotificationModalOpen(true)}
                 onConnectUsb={handleConnectUsbSerial}
                 onSelectMode={(newMode) => {
+                  if (!boardProfile.hasWifi && (newMode === 'cloud' || newMode === 'direct_ap')) {
+                    setIsConnectionModalOpen(true);
+                    return;
+                  }
                   setMode(newMode);
                   if (newMode !== 'simulation') {
                     setDemoPreset('dynamic');
@@ -407,7 +451,7 @@ export const App: React.FC = () => {
               />
 
               {/* Wi-Fi Cloud Live Stream Banner */}
-              {mode === 'cloud' && (
+              {mode === 'cloud' && boardProfile.hasWifi && (
                 <div className="w-full bg-[#1A1D20] text-[#EDE9E1] px-4 py-2.5 rounded-2xl flex items-center justify-between text-xs font-mono shadow-sm animate-fade-in border border-[#2D3136]">
                   <div className="flex items-center space-x-2.5 truncate">
                     <span
@@ -422,8 +466,8 @@ export const App: React.FC = () => {
                     </span>
                     <span className="truncate text-white font-semibold">
                       {telemetry.deviceOnline
-                        ? `Streaming live from ESP32 (${deviceId}) · ADC: ${telemetry.adc} · Threshold: ${telemetry.threshold}`
-                        : `Listening at ${cloudEndpoint.replace(/\/+$/, '')}/api/telemetry · Waiting for ESP32 packets...`}
+                        ? `Streaming live from ${boardProfile.shortName} (${deviceId}) · ADC: ${telemetry.adc} · Threshold: ${telemetry.threshold}`
+                        : `Listening at ${cloudEndpoint.replace(/\/+$/, '')}/api/telemetry · Waiting for ${boardProfile.shortName} packets...`}
                     </span>
                   </div>
                   <div className="flex items-center space-x-2 shrink-0 pl-3">
@@ -432,7 +476,7 @@ export const App: React.FC = () => {
                         telemetry.deviceOnline ? 'text-[#4E8168]' : 'text-[#E5A038]'
                       }`}
                     >
-                      {telemetry.deviceOnline ? 'Cloud Stream Active' : 'Waiting for ESP32'}
+                      {telemetry.deviceOnline ? 'Cloud Stream Active' : `Waiting for ${boardProfile.shortName}`}
                     </span>
                     <button
                       onClick={() => setIsConnectionModalOpen(true)}
@@ -450,10 +494,10 @@ export const App: React.FC = () => {
                   <div className="flex items-center space-x-2.5 truncate">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#4E8168] animate-pulse shrink-0" />
                     <span className="text-[#8E9399] uppercase font-bold text-[10px] tracking-wider shrink-0">
-                      COM8 Serial:
+                      {portLabel}:
                     </span>
                     <span className="truncate text-white font-semibold">
-                      {lastSerialLine || 'Streaming live data from ESP32 on COM8...'}
+                      {lastSerialLine || `Streaming live data from ${boardProfile.shortName}...`}
                     </span>
                   </div>
                   <span className="text-[10px] text-[#4E8168] font-extrabold uppercase tracking-wider shrink-0 pl-3">
@@ -467,6 +511,7 @@ export const App: React.FC = () => {
                 <div className="lg:col-span-8 flex flex-col">
                   <AerisHeroBanner
                     isAlarm={isAlarm}
+                    boardType={boardType}
                     lastUpdatedText={lastUpdatedAt ? 'Just now' : 'Connecting...'}
                   />
                 </div>
@@ -474,6 +519,7 @@ export const App: React.FC = () => {
                   <AerisSensorReadingCard
                     adc={telemetry.adc}
                     maxAdc={4095}
+                    threshold={telemetry.threshold}
                     isAlarm={isAlarm}
                     minToday={minToday}
                     avgToday={avgToday}
@@ -513,6 +559,9 @@ export const App: React.FC = () => {
                 <div className="lg:col-span-4 flex flex-col">
                   <AerisDeviceStatusCard
                     connectionStatus={connectionStatus}
+                    boardType={boardType}
+                    mode={mode}
+                    portLabel={portLabel}
                     uptimeSeconds={uptimeSeconds}
                     rssi={-48}
                     onOpenSettings={() => setIsSettingsModalOpen(true)}
@@ -548,7 +597,8 @@ export const App: React.FC = () => {
                 {/* 3. Quick Info Notice & Terracotta Link Banner */}
                 <div className="lg:col-span-4 flex flex-col">
                   <AerisQuickInfoCard
-                    onLearnMore={() => setIsSettingsModalOpen(true)}
+                    boardType={boardType}
+                    onLearnMore={() => setIsConnectionModalOpen(true)}
                   />
                 </div>
               </div>
@@ -560,6 +610,7 @@ export const App: React.FC = () => {
             <AerisLiveDataView
               telemetry={telemetry}
               connectionStatus={connectionStatus}
+              boardType={boardType}
               history={history}
               onTriggerGasSpike={handleTriggerGasSpike}
               onRestoreSafe={handleRestoreSafe}
@@ -594,12 +645,15 @@ export const App: React.FC = () => {
           {currentTab === 'settings' && (
             <AerisSettingsView
               mode={mode}
+              boardType={boardType}
               directEndpoint={directEndpoint}
               cloudEndpoint={cloudEndpoint}
               deviceId={deviceId}
               pollIntervalMs={pollIntervalMs}
               isMuted={isMuted}
               threshold={telemetry.threshold}
+              onChangeBoard={handleBoardChange}
+              onConnectUsb={handleConnectUsbSerial}
               onSaveConfig={handleSaveConfig}
               onToggleMute={() => setIsMuted(!isMuted)}
               onUpdateThreshold={handleUpdateThreshold}
@@ -615,16 +669,22 @@ export const App: React.FC = () => {
         onOpenSettings={() => setCurrentTab('settings')}
       />
 
-      {/* 4. ESP32 Hardware Connection Hub Modal (Wi-Fi Cloud & USB Serial) */}
+      {/* 4. Hardware Connection Hub Modal (ESP32 & STM32C031C6TC) */}
       <AerisConnectionModal
         isOpen={isConnectionModalOpen}
         onClose={() => setIsConnectionModalOpen(false)}
         mode={mode}
+        boardType={boardType}
+        portLabel={portLabel}
         connectionStatus={connectionStatus}
         telemetry={telemetry}
         cloudEndpoint={cloudEndpoint}
         deviceId={deviceId}
+        onChangeBoard={handleBoardChange}
         onSelectMode={(newMode) => {
+          if (!boardProfile.hasWifi && (newMode === 'cloud' || newMode === 'direct_ap')) {
+            return;
+          }
           setMode(newMode);
           if (newMode !== 'simulation') setDemoPreset('dynamic');
         }}
@@ -640,6 +700,7 @@ export const App: React.FC = () => {
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         mode={mode}
+        boardType={boardType}
         directEndpoint={directEndpoint}
         cloudEndpoint={cloudEndpoint}
         deviceId={deviceId}
@@ -652,6 +713,7 @@ export const App: React.FC = () => {
         isOpen={isNotificationModalOpen}
         onClose={() => setIsNotificationModalOpen(false)}
         isAlarm={isAlarm}
+        boardType={boardType}
       />
 
       {/* 6. Emergency Gas Leak Pop-up Modal */}
@@ -659,6 +721,7 @@ export const App: React.FC = () => {
         isOpen={isAlarm && !isAlarmPopupDismissed}
         adc={telemetry.adc}
         threshold={telemetry.threshold}
+        boardType={boardType}
         isMuted={isMuted}
         onToggleMute={() => setIsMuted(!isMuted)}
         onDismiss={() => setIsAlarmPopupDismissed(true)}

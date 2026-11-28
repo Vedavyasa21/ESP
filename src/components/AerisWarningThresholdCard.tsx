@@ -13,7 +13,7 @@ export const AerisWarningThresholdCard: React.FC<AerisWarningThresholdCardProps>
   isAlarm,
 }) => {
   const minRange = 500;
-  const maxRange = 3500;
+  const maxRange = 3900;
   const percentage = Math.min(
     100,
     Math.max(0, ((threshold - minRange) / (maxRange - minRange)) * 100)
@@ -103,7 +103,7 @@ export const AerisWarningThresholdCard: React.FC<AerisWarningThresholdCardProps>
       <div className="flex items-center justify-between text-[11px] font-semibold text-aeris-textMuted mt-2">
         <span>{minRange}</span>
         <span className="text-[10px] font-medium text-aeris-textSecondary">
-          Recommended range: 1000 – 3000
+          Recommended range: 1200 – 3500
         </span>
         <span>{maxRange}</span>
       </div>

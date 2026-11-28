@@ -1,4 +1,5 @@
-import { ESPTelemetry, InferredHardwareState } from '../types';
+import { BOARD_PROFILES } from '../constants';
+import { BoardType, ESPTelemetry, InferredHardwareState } from '../types';
 
 /**
  * Fetch telemetry from ESP32 /api endpoint.
@@ -54,7 +55,7 @@ export async function fetchEspTelemetry(
     return {
       adc,
       threshold,
-      thresholdLow: typeof data.thresholdLow === 'number' ? Math.round(data.thresholdLow) : 1650,
+      thresholdLow: typeof data.thresholdLow === 'number' ? Math.round(data.thresholdLow) : Math.max(100, threshold - 200),
       pinVoltage,
       sensorVoltage,
       alarm: Boolean(data.alarm),
@@ -79,8 +80,10 @@ export async function fetchEspTelemetry(
  */
 export function deriveHardwareStates(
   telemetry: ESPTelemetry | null,
-  isOnline: boolean
+  isOnline: boolean,
+  board: BoardType = 'esp32'
 ): InferredHardwareState {
+  const pins = BOARD_PROFILES[board].pins;
   if (!isOnline || !telemetry) {
     return {
       greenLed: {
@@ -122,17 +125,17 @@ export function deriveHardwareStates(
     greenLed: {
       active: greenActive,
       isInferred: !hasDirectGreen,
-      note: hasDirectGreen ? 'Direct GPIO 18 report' : 'Inferred: Active when ready & no alarm',
+      note: hasDirectGreen ? `Direct ${pins.greenLed} report` : 'Inferred: Active when ready & no alarm',
     },
     redLed: {
       active: redActive,
       isInferred: !hasDirectRed,
-      note: hasDirectRed ? 'Direct GPIO 19 report' : 'Inferred: Active when threshold breached',
+      note: hasDirectRed ? `Direct ${pins.redLed} report` : 'Inferred: Active when threshold breached',
     },
     buzzer: {
       active: buzzerActive,
       isInferred: !hasDirectBuzzer,
-      note: hasDirectBuzzer ? 'Direct GPIO 23 report' : 'Inferred: Active during alarm condition',
+      note: hasDirectBuzzer ? `Direct ${pins.buzzer} report` : 'Inferred: Active during alarm condition',
     },
   };
 }
@@ -142,9 +145,9 @@ export function deriveHardwareStates(
  * Allows testing the app safely without an active ESP32 or flammable gas.
  */
 class SimulationEngine {
-  private baseline = 1248;
-  private currentAdc = 1248;
-  private threshold = 1800;
+  private baseline = 2815;
+  private currentAdc = 2815;
+  private threshold = 3200;
   private isWarmingUp = false;
   private spikeActiveUntil = 0;
 
@@ -161,8 +164,8 @@ class SimulationEngine {
     const isSpike = now < this.spikeActiveUntil;
 
     if (isSpike) {
-      // Simulate elevated gas detection (2000 - 2450)
-      const target = 2250 + Math.sin(now / 500) * 150;
+      // Simulate elevated gas detection (3400 - 3700)
+      const target = 3550 + Math.sin(now / 500) * 140;
       this.currentAdc = Math.round(this.currentAdc * 0.7 + target * 0.3);
     } else {
       // Return to normal baseline with subtle sensor jitter (+- 15)
@@ -179,7 +182,7 @@ class SimulationEngine {
     return {
       adc: finalAdc,
       threshold: this.threshold,
-      thresholdLow: 1650,
+      thresholdLow: 3000,
       pinVoltage,
       sensorVoltage,
       alarm,
