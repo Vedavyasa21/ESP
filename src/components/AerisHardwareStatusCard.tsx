@@ -17,7 +17,7 @@ export const AerisHardwareStatusCard: React.FC<AerisHardwareStatusCardProps> = (
   onTestRedLed,
   onTestGreenLed,
 }) => {
-  const { greenLed, redLed, buzzer } = hardwareState;
+  const { greenLed, redLed, buzzer, fan } = hardwareState;
   const [activeFeedback, setActiveFeedback] = useState<string | null>(null);
 
   const handleGreenClick = () => {
@@ -130,6 +130,27 @@ export const AerisHardwareStatusCard: React.FC<AerisHardwareStatusCardProps> = (
             {(buzzer.active && isOnline) || activeFeedback === 'buzzer' ? 'ON' : 'OFF'}
           </span>
         </button>
+
+        {/* Row 4: 5V Exhaust Fan Relay (GPIO 25) */}
+        <div className="w-full flex items-center justify-between p-2 rounded-xl text-left">
+          <div className="flex items-center space-x-3">
+            <span
+              className={`w-2.5 h-2.5 rounded-full transition-all ${
+                fan?.active && isOnline
+                  ? 'bg-[#4E8168] shadow-[0_0_8px_rgba(78,129,104,0.7)] animate-pulse'
+                  : 'bg-[#C4C4C4]'
+              }`}
+            />
+            <span className="text-xs font-semibold text-[#1A1D20]">5V Exhaust Fan (GPIO 25)</span>
+          </div>
+          <span
+            className={`text-xs font-extrabold uppercase tracking-wider ${
+              fan?.active && isOnline ? 'text-[#4E8168]' : 'text-aeris-textSecondary'
+            }`}
+          >
+            {fan?.active && isOnline ? 'ON' : 'OFF'}
+          </span>
+        </div>
       </div>
     </div>
   );

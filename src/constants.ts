@@ -5,20 +5,20 @@ export const DEFAULT_ESP32_CONFIG = {
   pollIntervalMs: 1000,
   maxSamples: 60,
   adcResolution: 4095, // 12-bit ADC (0 - 4095)
-  defaultThreshold: 3200,
-  defaultThresholdLow: 3000,
+  defaultThreshold: 1800,
+  defaultThresholdLow: 1500,
   staleTimeoutMs: 3500, // Mark reading as stale if no update for 3.5s
   maxConsecutiveErrors: 3, // Mark offline after 3 consecutive failed fetches
 };
 
 export const DEVICE_HARDWARE_INFO: DevicePinInfo = {
   device: 'DOIT ESP32 DevKit V1',
-  sensor: 'MQ-2 Semiconductor Gas Sensor',
-  adcPin: 'GPIO 32 (Analog In) / DO: GPIO 27',
-  greenLedPin: 'GPIO 18 (Optional Normal LED)',
-  redLedPin: 'GPIO 19 (Optional Alert LED)',
-  buzzerPin: 'GPIO 26 (Active Buzzer)',
-  ssid: 'ESP32_GAS_ALERT',
+  sensor: 'MQ-2 Semiconductor Gas Sensor (5V VIN)',
+  adcPin: 'GPIO 34 (Analog A0 · 12-bit ADC)',
+  greenLedPin: 'GPIO 25 (5V Exhaust Fan Relay)',
+  redLedPin: 'Board Status LED (Alarm Indicator)',
+  buzzerPin: 'GPIO 26 (Active/Passive Buzzer)',
+  ssid: 'ESP32-AERIS-GAS',
   defaultIp: '192.168.4.1',
 };
 
@@ -31,12 +31,12 @@ export const BOARD_PROFILES: Record<BoardType, BoardProfile> = {
     architecture: 'Xtensa Dual-Core 240MHz',
     hasWifi: true,
     hasBluetooth: true,
-    connectionLabel: 'Wi-Fi / USB Serial',
+    connectionLabel: 'USB Serial / BLE (ESP32-AERIS-GAS)',
     pins: {
-      adc: 'GPIO 32',
-      adcNote: 'DO: GPIO 27 · 12-bit ADC',
-      greenLed: 'GPIO 18',
-      redLed: 'GPIO 19',
+      adc: 'GPIO 34',
+      adcNote: 'Analog A0 · Fan Relay: GPIO 25',
+      greenLed: 'GPIO 25 (Fan)',
+      redLed: 'Alarm State',
       buzzer: 'GPIO 26',
       serial: 'CP210x USB (115200)',
     },

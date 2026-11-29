@@ -32,14 +32,16 @@ export const AerisReadingChartCard: React.FC<AerisReadingChartCardProps> = ({
     history.length >= 2
       ? history
       : [
-          { timeLabel: '10:00', adc: 980 },
-          { timeLabel: '10:05', adc: 1250 },
-          { timeLabel: '10:10', adc: 1120 },
-          { timeLabel: '10:15', adc: 1420 },
-          { timeLabel: '10:20', adc: 1180 },
-          { timeLabel: '10:25', adc: 1100 },
-          { timeLabel: '10:30', adc: 842 },
+          { timeLabel: '10:00', adc: 640 },
+          { timeLabel: '10:05', adc: 680 },
+          { timeLabel: '10:10', adc: 710 },
+          { timeLabel: '10:15', adc: 740 },
+          { timeLabel: '10:20', adc: 695 },
+          { timeLabel: '10:25', adc: 675 },
+          { timeLabel: '10:30', adc: 680 },
         ];
+
+  const hasSecondSensor = displayData.some((d) => typeof (d as ReadingHistoryPoint).adc2 === 'number');
 
   return (
     <div className="bg-white rounded-3xl border border-aeris-border p-6 sm:p-8 shadow-card flex flex-col justify-between select-none">
@@ -162,7 +164,7 @@ export const AerisReadingChartCard: React.FC<AerisReadingChartCardProps> = ({
             <Area
               type="monotone"
               dataKey="adc"
-              name="Sensor 1 (Kitchen)"
+              name={hasSecondSensor ? 'Sensor 1 (Kitchen)' : 'MQ-2 Gas Sensor (GPIO 34)'}
               stroke={strokeColor}
               strokeWidth={2.2}
               fill="url(#aerisMainGrad)"
@@ -171,18 +173,20 @@ export const AerisReadingChartCard: React.FC<AerisReadingChartCardProps> = ({
               isAnimationActive={false}
             />
 
-            {/* Sensor 2 Curve */}
-            <Area
-              type="monotone"
-              dataKey="adc2"
-              name="Sensor 2 (Living Room)"
-              stroke="#D97706"
-              strokeWidth={2.2}
-              fill="url(#aerisSensor2Grad)"
-              dot={{ r: 3, fill: '#D97706', strokeWidth: 0 }}
-              activeDot={{ r: 5, fill: '#D97706', strokeWidth: 0 }}
-              isAnimationActive={false}
-            />
+            {/* Sensor 2 Curve (only rendered in multi-sensor setups) */}
+            {hasSecondSensor && (
+              <Area
+                type="monotone"
+                dataKey="adc2"
+                name="Sensor 2 (Living Room)"
+                stroke="#D97706"
+                strokeWidth={2.2}
+                fill="url(#aerisSensor2Grad)"
+                dot={{ r: 3, fill: '#D97706', strokeWidth: 0 }}
+                activeDot={{ r: 5, fill: '#D97706', strokeWidth: 0 }}
+                isAnimationActive={false}
+              />
+            )}
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -194,12 +198,16 @@ export const AerisReadingChartCard: React.FC<AerisReadingChartCardProps> = ({
             className="w-2.5 h-2.5 rounded-full inline-block"
             style={{ backgroundColor: strokeColor }}
           />
-          <span className="text-[11px] font-bold text-[#1A1D20]">S1 (Kitchen)</span>
+          <span className="text-[11px] font-bold text-[#1A1D20]">
+            {hasSecondSensor ? 'S1 (Kitchen)' : 'MQ-2 (GPIO 34)'}
+          </span>
         </div>
-        <div className="flex items-center space-x-1.5">
-          <span className="w-2.5 h-2.5 rounded-full inline-block bg-[#D97706]" />
-          <span className="text-[11px] font-bold text-[#1A1D20]">S2 (Living Room)</span>
-        </div>
+        {hasSecondSensor && (
+          <div className="flex items-center space-x-1.5">
+            <span className="w-2.5 h-2.5 rounded-full inline-block bg-[#D97706]" />
+            <span className="text-[11px] font-bold text-[#1A1D20]">S2 (Living Room)</span>
+          </div>
+        )}
         <div className="flex items-center space-x-1.5">
           <span className="w-3.5 h-0.5 border-t border-dashed border-[#C94A4A] inline-block" />
           <span className="text-[11px] text-[#C94A4A] font-bold">Threshold ({threshold})</span>

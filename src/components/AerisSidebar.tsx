@@ -133,7 +133,7 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
                     : 'bg-[#FAF8F5] hover:bg-white text-aeris-textSecondary'
                 }`}
               >
-                Normal (2815)
+                Normal (720)
               </button>
               <button
                 onClick={() => onSetPreset('screenshot_alert')}
@@ -143,7 +143,7 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
                     : 'bg-[#FAF8F5] hover:bg-white text-aeris-textSecondary'
                 }`}
               >
-                Alert (3550)
+                Alert (2350)
               </button>
             </div>
 

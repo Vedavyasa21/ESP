@@ -212,7 +212,9 @@ ${latestReport.explanation}
               </span>
             </div>
             <p className="text-sm text-aeris-textSecondary mt-1 max-w-2xl leading-relaxed">
-              Synthesizes dual-zone MQ-2 telemetry, calculates gas diffusion vectors, classifies chemical signatures, and formulates emergency countermeasures using local Ollama.
+              {s2
+                ? 'Synthesizes dual-zone MQ-2 telemetry, calculates gas diffusion vectors, classifies chemical signatures, and formulates emergency countermeasures using local Ollama.'
+                : 'Synthesizes live MQ-2 telemetry (GPIO 34) & exhaust fan interlock (GPIO 25), classifies chemical signatures, and formulates emergency countermeasures using local Ollama.'}
             </p>
           </div>
         </div>
@@ -641,7 +643,9 @@ ${latestReport.explanation}
               </div>
 
               <p className="text-[11px] text-[#5A6065] text-center leading-relaxed">
-                Calculated from dual-sensor baseline delta, rate of climb, and calibrated trip margin.
+                {s2
+                  ? 'Calculated from dual-sensor baseline delta, rate of climb, and calibrated trip margin.'
+                  : 'Calculated from MQ-2 baseline surge, rate of climb, and calibrated alarm trip margin.'}
               </p>
             </div>
 
@@ -650,20 +654,23 @@ ${latestReport.explanation}
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-aeris-textMuted flex items-center space-x-1.5">
                   <Compass className="w-4 h-4 text-[#9E4A3B]" />
-                  <span>Source Localization & Atmospheric Diffusion</span>
+                  <span>{s2 ? 'Source Localization & Atmospheric Diffusion' : 'Active Node Concentration & Ventilation Status'}</span>
                 </span>
                 <span className="text-xs font-black text-[#9E4A3B] bg-[#FBE4E0] px-2.5 py-0.5 rounded-full">
-                  {latestReport.sourceConfidence || 85}% Origin Confidence
+                  {latestReport.sourceConfidence || 95}% {s2 ? 'Origin Confidence' : 'Signal Confidence'}
                 </span>
               </div>
 
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-[#1A1D20]">
-                    Probable Origin: <span className="text-[#9E4A3B]">{latestReport.suspectedSource || 'Kitchen Area'}</span>
+                    {s2 ? 'Probable Origin:' : 'Monitored Node:'}{' '}
+                    <span className="text-[#9E4A3B]">{latestReport.suspectedSource || (s1?.name || 'MQ-2 Gas Sensor')}</span>
                   </span>
                   <span className="text-xs font-semibold text-aeris-textMuted">
-                    Delta: {Math.abs(s1Adc - s2Adc)} ADC Counts
+                    {s2
+                      ? `Delta: ${Math.abs(s1Adc - s2Adc)} ADC Counts`
+                      : `Surge: +${Math.max(0, s1Adc - (s1?.baseline ?? 650))} ADC Counts`}
                   </span>
                 </div>
 

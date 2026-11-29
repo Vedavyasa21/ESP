@@ -651,7 +651,7 @@ HAL_Delay(250);`;
                     </div>
                     <div className="text-[11px] text-[#8A8F95]">
                       {mode === 'bluetooth' && connectionStatus === 'connected'
-                        ? 'Streaming live dual-sensor gas telemetry wirelessly'
+                        ? 'Streaming live MQ-2 gas & exhaust fan telemetry wirelessly'
                         : 'No USB cable or Wi-Fi router required · Connects directly to ESP32'}
                     </div>
                   </div>

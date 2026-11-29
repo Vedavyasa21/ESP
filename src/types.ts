@@ -69,6 +69,8 @@ export interface ESPTelemetry {
   green_led?: boolean;
   red_led?: boolean;
   buzzer?: boolean;
+  fan?: boolean;
+  fanMode?: number; // 0 = AUTO, 1 = MANUAL_ON, 2 = MANUAL_OFF
 }
 
 export type ConnectionStatus = 'connected' | 'connecting' | 'offline';
@@ -89,6 +91,11 @@ export interface InferredHardwareState {
     note: string;
   };
   buzzer: {
+    active: boolean;
+    isInferred: boolean;
+    note: string;
+  };
+  fan?: {
     active: boolean;
     isInferred: boolean;
     note: string;

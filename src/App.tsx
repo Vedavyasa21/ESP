@@ -19,6 +19,9 @@ import { AerisAnalyticsView } from './components/AerisAnalyticsView';
 import { AerisSettingsView } from './components/AerisSettingsView';
 import { AerisMultiSensorCard } from './components/AerisMultiSensorCard';
 import { AerisAIAnalysisView } from './components/AerisAIAnalysisView';
+import { AerisPPMEstimationCard } from './components/AerisPPMEstimationCard';
+import { AerisRateOfClimbCard } from './components/AerisRateOfClimbCard';
+import { AerisDataExportCard } from './components/AerisDataExportCard';
 import { EndpointSettingsModal } from './components/EndpointSettingsModal';
 import { AerisConnectionModal } from './components/AerisConnectionModal';
 
@@ -52,6 +55,7 @@ export const App: React.FC = () => {
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState<boolean>(false);
   const [isAlarmPopupDismissed, setIsAlarmPopupDismissed] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [sessionStartTime] = useState<number>(Date.now());
 
   // Target Hardware & Connectivity State
   const [boardType, setBoardType] = useState<BoardType>(() => {
@@ -99,13 +103,13 @@ export const App: React.FC = () => {
   const [lastSerialLine, setLastSerialLine] = useState<string>('');
   const [bluetoothDeviceName, setBluetoothDeviceName] = useState<string>('ESP32-AERIS-GAS');
   const [history, setHistory] = useState<ReadingHistoryPoint[]>([
-    { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 740, adc2: 760, threshold: 1800 },
-    { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 770, adc2: 785, threshold: 1800 },
-    { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 790, adc2: 780, threshold: 1800 },
-    { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 785, adc2: 795, threshold: 1800 },
-    { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 765, adc2: 770, threshold: 1800 },
-    { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 780, adc2: 785, threshold: 1800 },
-    { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 780, adc2: 775, threshold: 1800 },
+    { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 710, threshold: 1800 },
+    { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 725, threshold: 1800 },
+    { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 735, threshold: 1800 },
+    { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 730, threshold: 1800 },
+    { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 718, threshold: 1800 },
+    { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 722, threshold: 1800 },
+    { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 720, threshold: 1800 },
   ]);
 
   // Track if real live hardware data has arrived to clear placeholder demo points
@@ -149,15 +153,15 @@ export const App: React.FC = () => {
 
   const isAlarm = telemetry.alarm;
 
-  // Active Multi-Sensor Nodes (Location 1: Kitchen, Location 2: Living Room)
+  // Active Sensor Node (Single MQ-2 Sensor on GPIO 34)
   const currentSensors: SensorNode[] =
     telemetry.sensors && telemetry.sensors.length > 0
       ? telemetry.sensors
       : [
           {
             id: 's1',
-            name: 'Sensor 1 (Kitchen)',
-            location: 'Kitchen / Stove Area',
+            name: 'MQ-2 Gas Sensor',
+            location: 'Primary Monitoring Zone (GPIO 34)',
             pin: 34,
             adc: telemetry.adc,
             pinVoltage: telemetry.pinVoltage ?? Number(((telemetry.adc / 4095) * 3.3).toFixed(2)),
@@ -172,18 +176,6 @@ export const App: React.FC = () => {
                 : telemetry.adc > telemetry.threshold - 400
                 ? 'warning'
                 : 'normal',
-          },
-          {
-            id: 's2',
-            name: 'Sensor 2 (Living Room)',
-            location: 'Living Room / Cylinder Storage',
-            pin: 35,
-            adc: telemetry.sensor2?.adc ?? Math.max(800, Math.round(telemetry.adc * 0.44)),
-            pinVoltage: telemetry.sensor2?.pinVoltage ?? 1.0,
-            sensorVoltage: telemetry.sensor2?.sensorVoltage ?? 1.6,
-            threshold: telemetry.threshold,
-            alarm: Boolean(telemetry.sensor2?.alarm),
-            status: telemetry.sensor2?.alarm ? 'critical' : 'normal',
           },
         ];
 
@@ -262,8 +254,9 @@ export const App: React.FC = () => {
         if (demoPreset === 'screenshot_normal') {
           setTelemetry((prev) => ({
             ...prev,
-            adc: 842,
-            alarm: 842 >= prev.threshold,
+            adc: 720,
+            alarm: 720 >= prev.threshold,
+            fan: 720 >= prev.threshold,
             ready: true,
           }));
           setConnectionStatus('connected');
@@ -271,8 +264,9 @@ export const App: React.FC = () => {
         } else if (demoPreset === 'screenshot_alert') {
           setTelemetry((prev) => ({
             ...prev,
-            adc: 2260,
-            alarm: 2260 >= prev.threshold,
+            adc: 2350,
+            alarm: 2350 >= prev.threshold,
+            fan: 2350 >= prev.threshold,
             ready: true,
           }));
           setConnectionStatus('connected');
@@ -400,38 +394,40 @@ export const App: React.FC = () => {
     if (preset === 'screenshot_normal') {
       setMode('simulation');
       setTelemetry({
-        adc: 2815,
-        threshold: 3200,
-        thresholdLow: 3000,
+        adc: 720,
+        threshold: 1800,
+        thresholdLow: 1500,
         alarm: false,
+        fan: false,
         ready: true,
       });
       setHistory([
-        { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 2740, threshold: 3200 },
-        { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 2790, threshold: 3200 },
-        { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 2820, threshold: 3200 },
-        { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 2845, threshold: 3200 },
-        { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 2810, threshold: 3200 },
-        { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 2805, threshold: 3200 },
-        { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 2815, threshold: 3200 },
+        { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 710, threshold: 1800 },
+        { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 725, threshold: 1800 },
+        { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 735, threshold: 1800 },
+        { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 730, threshold: 1800 },
+        { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 718, threshold: 1800 },
+        { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 722, threshold: 1800 },
+        { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 720, threshold: 1800 },
       ]);
     } else if (preset === 'screenshot_alert') {
       setMode('simulation');
       setTelemetry({
-        adc: 3550,
-        threshold: 3200,
-        thresholdLow: 3000,
+        adc: 2350,
+        threshold: 1800,
+        thresholdLow: 1500,
         alarm: true,
+        fan: true,
         ready: true,
       });
       setHistory([
-        { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 2800, threshold: 3200 },
-        { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 2920, threshold: 3200 },
-        { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 3080, threshold: 3200 },
-        { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 3240, threshold: 3200 },
-        { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 3410, threshold: 3200 },
-        { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 3590, threshold: 3200 },
-        { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 3550, threshold: 3200 },
+        { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 740, threshold: 1800 },
+        { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 980, threshold: 1800 },
+        { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 1320, threshold: 1800 },
+        { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 1690, threshold: 1800 },
+        { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 2040, threshold: 1800 },
+        { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 2290, threshold: 1800 },
+        { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 2350, threshold: 1800 },
       ]);
     }
   };
@@ -703,7 +699,35 @@ export const App: React.FC = () => {
                 selectedSensorId={selectedSensorId}
                 onSelectSensor={setSelectedSensorId}
                 threshold={telemetry.threshold}
+                fanActive={telemetry.fan ?? isAlarm}
+                fanMode={telemetry.fanMode ?? 0}
                 onTriggerSpike={() => simulator.triggerGasSpike(8000)}
+              />
+
+              {/* ADVANCED: PPM Estimation + Predictive Early Warning */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <AerisPPMEstimationCard
+                  adc={telemetry.adc}
+                  baseline={currentSensors[0]?.baseline ?? 650}
+                  threshold={telemetry.threshold}
+                  isAlarm={isAlarm}
+                />
+                <AerisRateOfClimbCard
+                  history={history}
+                  threshold={telemetry.threshold}
+                  currentAdc={telemetry.adc}
+                  baseline={currentSensors[0]?.baseline ?? 650}
+                />
+              </div>
+
+              {/* ADVANCED: Session Analytics & Data Export */}
+              <AerisDataExportCard
+                history={history}
+                sensors={currentSensors}
+                threshold={telemetry.threshold}
+                currentAdc={telemetry.adc}
+                baseline={currentSensors[0]?.baseline ?? 650}
+                sessionStartTime={sessionStartTime}
               />
 
               {/* ROW 2: Gas Reading Over Time (5 cols) + [Warning Threshold + Hardware Status] (3 cols) + Device Status (4 cols) */}

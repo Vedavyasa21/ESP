@@ -10,6 +10,7 @@ import {
   Check,
   HelpCircle,
   Volume2,
+  Fan,
 } from 'lucide-react';
 import { SensorNode } from '../types';
 import { webSerialClient } from '../services/webSerialClient';
@@ -20,6 +21,8 @@ interface AerisMultiSensorCardProps {
   selectedSensorId: string; // 'all' | 's1' | 's2'
   onSelectSensor: (sensorId: string) => void;
   threshold: number;
+  fanActive?: boolean;
+  fanMode?: number; // 0 = AUTO, 1 = ON, 2 = OFF
   onTriggerSpike?: (sensorId?: string) => void;
 }
 
@@ -28,6 +31,8 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
   selectedSensorId,
   onSelectSensor,
   threshold,
+  fanActive = false,
+  fanMode = 0,
 }) => {
   // Stored baselines for each sensor (Clean air tare)
   const [baselines, setBaselines] = useState<Record<string, number>>(() => {
@@ -41,6 +46,23 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
   const [calibratedSuccess, setCalibratedSuccess] = useState<boolean>(false);
   const [buzzerTesting, setBuzzerTesting] = useState<boolean>(false);
   const [showExplanation, setShowExplanation] = useState<boolean>(false);
+  const [relayActiveLow, setRelayActiveLow] = useState<boolean>(false);
+
+  // Send command over both Serial & BLE
+  const sendDualCommand = async (cmd: string) => {
+    await webSerialClient.sendCommand(cmd);
+    await webBluetoothClient.sendCommand(cmd);
+  };
+
+  const handleFanMode = async (mode: 'AUTO' | 'ON' | 'OFF') => {
+    await sendDualCommand(`FAN_${mode}`);
+  };
+
+  const handleToggleRelayPolarity = async () => {
+    const nextLow = !relayActiveLow;
+    setRelayActiveLow(nextLow);
+    await sendDualCommand(nextLow ? 'FAN_POL:LOW' : 'FAN_POL:HIGH');
+  };
 
   // Test ESP32 hardware buzzer
   const handleTestBuzzer = async () => {
@@ -183,7 +205,7 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
                       : 'text-aeris-textSecondary hover:text-aeris-textPrimary'
                   }`}
                 >
-                  {sensor.id === 's1' ? 'Kitchen' : 'Living Room'}
+                  {displaySensors.length === 1 ? 'Main Zone' : sensor.id === 's1' ? 'Kitchen' : 'Living Room'}
                 </button>
               ))}
             </div>
@@ -338,6 +360,78 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
             </div>
           );
         })}
+      </div>
+
+      {/* Exhaust Fan Safety Interlock Bar (GPIO 25 Relay) */}
+      <div className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#EAE4D9] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="flex items-center space-x-3">
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+              fanActive ? 'bg-[#2E5A44] text-white' : 'bg-[#EAE4D9] text-[#5A6065]'
+            }`}
+          >
+            <Fan className={`w-4 h-4 ${fanActive ? 'animate-spin' : ''}`} />
+          </div>
+          <div>
+            <div className="flex items-center space-x-2">
+              <span className="text-xs font-extrabold text-[#1A1D20]">
+                5V Exhaust Fan Relay (GPIO 25)
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                  fanActive
+                    ? 'bg-[#2E5A44]/15 text-[#2E5A44]'
+                    : 'bg-black/5 text-[#6C7177]'
+                }`}
+              >
+                {fanActive ? 'RUNNING' : 'STANDBY'}
+              </span>
+            </div>
+            <p className="text-[10px] text-[#71787E]">
+              Auto-activates external battery fan when gas exceeds alarm threshold
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            onClick={() => handleFanMode('AUTO')}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
+              fanMode === 0
+                ? 'bg-[#1A1D20] text-white border-[#1A1D20]'
+                : 'bg-white text-[#6C7177] border-[#EAE4D9] hover:text-[#1A1D20]'
+            }`}
+          >
+            Auto (On Gas)
+          </button>
+          <button
+            onClick={() => handleFanMode('ON')}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
+              fanMode === 1
+                ? 'bg-[#2E5A44] text-white border-[#2E5A44]'
+                : 'bg-white text-[#6C7177] border-[#EAE4D9] hover:text-[#1A1D20]'
+            }`}
+          >
+            Force ON
+          </button>
+          <button
+            onClick={() => handleFanMode('OFF')}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
+              fanMode === 2
+                ? 'bg-[#9E4A3B] text-white border-[#9E4A3B]'
+                : 'bg-white text-[#6C7177] border-[#EAE4D9] hover:text-[#1A1D20]'
+            }`}
+          >
+            Force OFF
+          </button>
+          <button
+            onClick={handleToggleRelayPolarity}
+            title="Switch between Active-HIGH and Active-LOW relay boards"
+            className="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-white text-[#6C7177] border border-[#EAE4D9] hover:text-[#1A1D20] transition-all cursor-pointer"
+          >
+            Relay: {relayActiveLow ? 'Active-LOW' : 'Active-HIGH'}
+          </button>
+        </div>
       </div>
     </div>
   );

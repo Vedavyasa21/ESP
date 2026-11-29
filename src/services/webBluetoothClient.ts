@@ -188,10 +188,68 @@ export class WebBluetoothClient {
     const clean = line.replace(/[\r\n]/g, '').trim();
     const threshold = this.currentThreshold;
 
-    // Pattern 1: Machine-Readable CSV -> MQ2_DATA,raw1,adcMv1,volt1,raw2,adcMv2,volt2[,alarmState,delta1,delta2,base1,base2]
+    // Pattern 0: Explicit Single-Sensor Telemetry (v4.1+):
+    // MQ2_S1,currentAdc,adcMv,volt,alarmState,baseline,deltaSurge,threshold[,fanState,fanMode]
+    if (clean.startsWith('MQ2_S1,')) {
+      const parts = clean.split(',').map((p) => p.trim());
+      if (parts.length >= 4) {
+        const raw1 = parseInt(parts[1], 10);
+        const adcMv1 = parseInt(parts[2], 10);
+        const volt1 = parseFloat(parts[3]);
+        if (!isNaN(raw1) && raw1 >= 0 && raw1 <= 4095) {
+          const hwAlarm = parts.length >= 5 ? parts[4] === '1' : null;
+          const baseHw = parts.length >= 6 ? parseInt(parts[5], 10) : 650;
+          const deltaHw = parts.length >= 7 ? parseInt(parts[6], 10) : Math.max(0, raw1 - baseHw);
+          const threshHw = parts.length >= 8 ? parseInt(parts[7], 10) : threshold;
+          const fanHw = parts.length >= 9 ? parts[8] === '1' : undefined;
+          const fanModeHw = parts.length >= 10 ? parseInt(parts[9], 10) : undefined;
+          const isAlarm = hwAlarm !== null ? hwAlarm : (raw1 >= threshHw || deltaHw >= 600);
+
+          const sensor1: SensorNode = {
+            id: 's1',
+            name: 'MQ-2 Gas Sensor',
+            location: 'Active Gas Monitoring Zone',
+            pin: 34,
+            adc: raw1,
+            baseline: baseHw,
+            deltaAdc: deltaHw,
+            adcVoltage_mV: adcMv1,
+            pinVoltage: Number((adcMv1 / 1000).toFixed(2)),
+            sensorVoltage: volt1,
+            threshold: threshHw,
+            thresholdLow: Math.max(100, threshHw - 200),
+            alarm: isAlarm,
+            status: isAlarm ? 'critical' : deltaHw > 250 ? 'warning' : 'normal',
+          };
+
+          return {
+            adc: raw1,
+            threshold: threshHw,
+            thresholdLow: Math.max(100, threshHw - 200),
+            alarm: isAlarm,
+            ready: true,
+            board: 'esp32',
+            pinVoltage: sensor1.pinVoltage,
+            sensorVoltage: sensor1.sensorVoltage,
+            sensors: [sensor1],
+            sensor1,
+            green_led: !isAlarm,
+            red_led: isAlarm,
+            buzzer: isAlarm,
+            fan: fanHw ?? isAlarm,
+            fanMode: fanModeHw,
+          };
+        }
+      }
+    }
+
+    // Pattern 1: Legacy CSV -> MQ2_DATA,...
     if (clean.startsWith('MQ2_DATA,')) {
-      const parts = clean.split(',');
-      if (parts.length >= 7) {
+      const parts = clean.split(',').map((p) => p.trim());
+      const isDualCsv =
+        parts.length >= 10 ||
+        (parts.length >= 7 && parts[6].includes('.'));
+      if (isDualCsv) {
         const raw1 = parseInt(parts[1], 10);
         const adcMv1 = parseInt(parts[2], 10);
         const volt1 = parseFloat(parts[3]);

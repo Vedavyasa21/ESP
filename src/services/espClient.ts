@@ -101,6 +101,11 @@ export function deriveHardwareStates(
         isInferred: true,
         note: 'Device offline',
       },
+      fan: {
+        active: false,
+        isInferred: true,
+        note: 'Device offline',
+      },
     };
   }
 
@@ -108,6 +113,7 @@ export function deriveHardwareStates(
   const hasDirectGreen = telemetry.green_led !== undefined;
   const hasDirectRed = telemetry.red_led !== undefined;
   const hasDirectBuzzer = telemetry.buzzer !== undefined;
+  const hasDirectFan = telemetry.fan !== undefined;
 
   const greenActive = hasDirectGreen
     ? Boolean(telemetry.green_led)
@@ -119,6 +125,10 @@ export function deriveHardwareStates(
 
   const buzzerActive = hasDirectBuzzer
     ? Boolean(telemetry.buzzer)
+    : telemetry.alarm;
+
+  const fanActive = hasDirectFan
+    ? Boolean(telemetry.fan)
     : telemetry.alarm;
 
   return {
@@ -137,6 +147,11 @@ export function deriveHardwareStates(
       isInferred: !hasDirectBuzzer,
       note: hasDirectBuzzer ? `Direct ${pins.buzzer} report` : 'Inferred: Active during alarm condition',
     },
+    fan: {
+      active: fanActive,
+      isInferred: !hasDirectFan,
+      note: hasDirectFan ? 'Direct GPIO 25 Relay report' : 'Inferred: Auto-ON during alarm',
+    },
   };
 }
 
@@ -145,11 +160,9 @@ export function deriveHardwareStates(
  * Allows testing the app safely without an active ESP32 or flammable gas.
  */
 class SimulationEngine {
-  private baseline = 2815;
-  private currentAdc = 2815;
-  private baseline2 = 1240;
-  private currentAdc2 = 1240;
-  private threshold = 3200;
+  private baseline = 720;
+  private currentAdc = 720;
+  private threshold = 1800;
   private isWarmingUp = false;
   private spikeActiveUntil = 0;
 
@@ -166,76 +179,52 @@ class SimulationEngine {
     const isSpike = now < this.spikeActiveUntil;
 
     if (isSpike) {
-      // Simulate elevated gas detection (3400 - 3700) on Sensor 1 (Kitchen)
-      const target = 3550 + Math.sin(now / 500) * 140;
+      const target = 2350 + Math.sin(now / 500) * 140;
       this.currentAdc = Math.round(this.currentAdc * 0.7 + target * 0.3);
-      // Moderate diffusion to Sensor 2 (Living Room)
-      const target2 = 2100 + Math.cos(now / 600) * 90;
-      this.currentAdc2 = Math.round(this.currentAdc2 * 0.8 + target2 * 0.2);
     } else {
-      // Return to normal baseline with subtle sensor jitter (+- 15)
-      const jitter1 = (Math.random() - 0.5) * 28;
+      const jitter1 = (Math.random() - 0.5) * 24;
       const target1 = this.baseline + jitter1;
       this.currentAdc = Math.round(this.currentAdc * 0.85 + target1 * 0.15);
-
-      const jitter2 = (Math.random() - 0.5) * 20;
-      const target2 = this.baseline2 + jitter2;
-      this.currentAdc2 = Math.round(this.currentAdc2 * 0.85 + target2 * 0.15);
     }
 
     const finalAdc1 = Math.max(0, Math.min(4095, this.currentAdc));
-    const finalAdc2 = Math.max(0, Math.min(4095, this.currentAdc2));
     const alarm1 = !this.isWarmingUp && finalAdc1 >= this.threshold;
-    const alarm2 = !this.isWarmingUp && finalAdc2 >= this.threshold;
-    const alarm = alarm1 || alarm2;
-
     const pinVoltage1 = Number(((finalAdc1 / 4095.0) * 3.3).toFixed(2));
     const sensorVoltage1 = Number((pinVoltage1 / 0.625).toFixed(2));
 
-    const pinVoltage2 = Number(((finalAdc2 / 4095.0) * 3.3).toFixed(2));
-    const sensorVoltage2 = Number((pinVoltage2 / 0.625).toFixed(2));
-
     const sensor1: SensorNode = {
       id: 's1',
-      name: 'Sensor 1 (Kitchen)',
-      location: 'Kitchen / Stove Area',
+      name: 'MQ-2 Gas Sensor',
+      location: 'Primary Monitoring Zone (GPIO 34)',
       pin: 34,
       adc: finalAdc1,
+      baseline: this.baseline,
+      deltaAdc: Math.max(0, finalAdc1 - this.baseline),
       adcVoltage_mV: Math.round(pinVoltage1 * 1000),
       pinVoltage: pinVoltage1,
       sensorVoltage: sensorVoltage1,
       threshold: this.threshold,
-      thresholdLow: 3000,
+      thresholdLow: 1500,
       alarm: alarm1,
       status: alarm1 ? 'critical' : finalAdc1 > this.threshold - 400 ? 'warning' : 'normal',
     };
 
-    const sensor2: SensorNode = {
-      id: 's2',
-      name: 'Sensor 2 (Living Room)',
-      location: 'Living Room / Cylinder Storage',
-      pin: 35,
-      adc: finalAdc2,
-      adcVoltage_mV: Math.round(pinVoltage2 * 1000),
-      pinVoltage: pinVoltage2,
-      sensorVoltage: sensorVoltage2,
-      threshold: this.threshold,
-      thresholdLow: 3000,
-      alarm: alarm2,
-      status: alarm2 ? 'critical' : finalAdc2 > this.threshold - 400 ? 'warning' : 'normal',
-    };
-
     return {
-      adc: Math.max(finalAdc1, finalAdc2),
+      adc: finalAdc1,
       threshold: this.threshold,
-      thresholdLow: 3000,
+      thresholdLow: 1500,
       pinVoltage: pinVoltage1,
       sensorVoltage: sensorVoltage1,
-      alarm,
+      alarm: alarm1,
       ready: !this.isWarmingUp,
-      sensors: [sensor1, sensor2],
+      board: 'esp32',
+      sensors: [sensor1],
       sensor1,
-      sensor2,
+      green_led: !alarm1,
+      red_led: alarm1,
+      buzzer: alarm1,
+      fan: alarm1,
+      fanMode: 0,
     };
   }
 }

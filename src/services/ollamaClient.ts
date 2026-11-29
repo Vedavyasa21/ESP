@@ -126,34 +126,37 @@ class OllamaService {
     const model = request.model || this.defaultModel;
     const effectiveUrl = await this.getEffectiveBaseUrl(request.endpoint);
 
+    const isSingleSensor = request.sensors.length <= 1;
     const s1 = request.sensors.find((s) => s.id === 's1') || request.sensors[0];
-    const s2 = request.sensors.find((s) => s.id === 's2') || request.sensors[1];
+    const s2 = isSingleSensor ? undefined : (request.sensors.find((s) => s.id === 's2') || request.sensors[1]);
 
     // Compute telemetry rate of change and differential metrics
     const recentHistory = request.history.slice(-15).map((h) => ({
       time: h.timeLabel,
       s1_adc: h.adc,
-      ...(h.adc2 !== undefined ? { s2_adc: h.adc2 } : {}),
+      ...(!isSingleSensor && h.adc2 !== undefined ? { s2_adc: h.adc2 } : {}),
       threshold: h.threshold,
     }));
 
     const s1Adc = s1?.adc || 0;
     const s2Adc = s2?.adc || 0;
-    const peakAdc = Math.max(s1Adc, s2Adc);
-    const adcDelta = Math.abs(s1Adc - s2Adc);
+    const peakAdc = isSingleSensor ? s1Adc : Math.max(s1Adc, s2Adc);
+    const adcDelta = isSingleSensor ? Math.max(0, s1Adc - (s1?.baseline ?? 650)) : Math.abs(s1Adc - s2Adc);
 
     // Calculate gas threat index (0 - 100)
-    const baseGTI = Math.min(100, Math.max(0, Math.round(((peakAdc - 700) / (request.threshold - 700)) * 75)));
+    const baseGTI = Math.min(100, Math.max(0, Math.round(((peakAdc - 650) / Math.max(100, request.threshold - 650)) * 75)));
     const calculatedGTI = peakAdc >= request.threshold ? Math.min(100, 85 + Math.round(((peakAdc - request.threshold) / 1000) * 15)) : baseGTI;
 
     // Determine probable source
-    const suspectedSource = s1Adc > s2Adc + 120
+    const suspectedSource = isSingleSensor
+      ? `${s1?.name || 'MQ-2 Gas Sensor'} (${s1?.location || 'Primary Zone · GPIO 34'})`
+      : s1Adc > s2Adc + 120
       ? `${s1?.name || 'Sensor 1'} (${s1?.location || 'Kitchen Area'})`
       : s2Adc > s1Adc + 120
       ? `${s2?.name || 'Sensor 2'} (${s2?.location || 'Living Room'})`
       : 'Uniform Ambient Dispersion (Both zones equal)';
 
-    const sourceConfidence = adcDelta > 300 ? 92 : adcDelta > 150 ? 82 : 65;
+    const sourceConfidence = isSingleSensor ? 95 : adcDelta > 300 ? 92 : adcDelta > 150 ? 82 : 65;
 
     // Gas classification heuristic
     let leakClassification: OllamaReport['leakClassification'] = 'Clean Air Baseline';
@@ -166,26 +169,26 @@ class OllamaService {
     }
 
     const prompt = `You are AERIS-AI, a Senior Industrial Chemical Safety Engineer and Hazardous Gas Response Specialist.
-Analyze the following real-time telemetry from an ESP32 dual MQ-2 gas sensor network:
+Analyze the following real-time telemetry from an ${isSingleSensor ? 'ESP32 single-sensor MQ-2 gas detection & automated 5V exhaust fan interlock system' : 'ESP32 dual MQ-2 gas sensor network'}:
 
 DEPLOYMENT CONTEXT:
-- Sensor Supply: 3.3V Direct VCC (Clean Air Baseline: ~700-900 ADC)
-- Warning Alarm Trip Threshold: ${request.threshold} ADC
+- Sensor Supply: 5V VIN (Clean Air Baseline: ~${s1?.baseline ?? 650} ADC)
+- Warning Alarm & Exhaust Fan Relay (GPIO 25) Trip Threshold: ${request.threshold} ADC
 - Room Ventilation Status: ${request.ventilationStatus || 'Normal interior ventilation'}
 ${request.customPromptNote ? `- Operator Incident Note: "${request.customPromptNote}"` : ''}
 
 ZONE TELEMETRY:
-1. PRIMARY NODE (GPIO ${s1?.pin || 34}) - ${s1?.location || 'Kitchen / Cooking Area'}:
-   - Reading: ${s1Adc} ADC | Pin Voltage: ${s1?.sensorVoltage ? s1.sensorVoltage.toFixed(2) + 'V' : (((s1Adc / 4095) * 3.3).toFixed(2)) + 'V'}
-   - Status: ${s1?.alarm ? 'TRIPPED ALARM' : s1Adc >= request.threshold - 300 ? 'ELEVATED' : 'SAFE'}
-
+1. PRIMARY NODE (GPIO ${s1?.pin || 34}) - ${s1?.location || 'Primary Monitoring Zone'}:
+   - Reading: ${s1Adc} ADC | Sensor Voltage: ${s1?.sensorVoltage ? s1.sensorVoltage.toFixed(2) + 'V' : (((s1Adc / 4095) * 3.3).toFixed(2)) + 'V'}
+   - Status: ${s1?.alarm ? 'TRIPPED ALARM (Buzzer GPIO 26 + Exhaust Fan GPIO 25 ACTIVE)' : s1Adc >= request.threshold - 300 ? 'ELEVATED' : 'SAFE'}
+${s2 ? `
 2. SECONDARY NODE (GPIO ${s2?.pin || 35}) - ${s2?.location || 'Living Room / Cylinder Storage'}:
    - Reading: ${s2Adc} ADC | Pin Voltage: ${s2?.sensorVoltage ? s2.sensorVoltage.toFixed(2) + 'V' : (((s2Adc / 4095) * 3.3).toFixed(2)) + 'V'}
    - Status: ${s2?.alarm ? 'TRIPPED ALARM' : s2Adc >= request.threshold - 300 ? 'ELEVATED' : 'SAFE'}
-
+` : ''}
 CALCULATED METRICS:
 - Peak Concentration: ${peakAdc} ADC
-- Zone Difference (Delta): ${adcDelta} ADC (${s1Adc > s2Adc ? 'Kitchen higher' : s2Adc > s1Adc ? 'Living Room higher' : 'Equal'})
+- ${isSingleSensor ? `Surge Above Baseline: +${adcDelta} ADC` : `Zone Difference (Delta): ${adcDelta} ADC`}
 - Estimated Gas Threat Index: ${calculatedGTI}/100
 - Recent 10 Telemetry Samples: ${JSON.stringify(recentHistory.slice(-10))}
 
@@ -405,15 +408,16 @@ Write in a crisp, professional, safety-first tone.`;
     threshold: number,
     customNote?: string
   ): OllamaReport {
+    const isSingleSensor = sensors.length <= 1;
     const s1 = sensors.find((s) => s.id === 's1') || sensors[0];
-    const s2 = sensors.find((s) => s.id === 's2') || sensors[1];
+    const s2 = isSingleSensor ? undefined : (sensors.find((s) => s.id === 's2') || sensors[1]);
     const s1Adc = s1?.adc || 0;
     const s2Adc = s2?.adc || 0;
-    const peakAdc = Math.max(s1Adc, s2Adc);
-    const adcDelta = Math.abs(s1Adc - s2Adc);
+    const peakAdc = isSingleSensor ? s1Adc : Math.max(s1Adc, s2Adc);
+    const adcDelta = isSingleSensor ? Math.max(0, s1Adc - (s1?.baseline ?? 650)) : Math.abs(s1Adc - s2Adc);
 
     const isAlarm = peakAdc >= threshold;
-    const isElevated = peakAdc >= threshold - 400;
+    const isElevated = !isAlarm && peakAdc >= threshold - 400;
 
     const riskLevel: OllamaReport['riskLevel'] = isAlarm
       ? 'CRITICAL'
@@ -438,13 +442,15 @@ Write in a crisp, professional, safety-first tone.`;
       else trend = 'stable';
     }
 
-    const suspectedSource = s1Adc > s2Adc + 100
+    const suspectedSource = isSingleSensor
+      ? `${s1?.name || 'MQ-2 Gas Sensor'} (${s1?.location || 'Primary Zone · GPIO 34'})`
+      : s1Adc > s2Adc + 100
       ? `${s1?.name || 'Sensor 1'} (${s1?.location || 'Kitchen'})`
       : s2Adc > s1Adc + 100
       ? `${s2?.name || 'Sensor 2'} (${s2?.location || 'Living Room'})`
       : 'Distributed / Uniform Atmosphere';
 
-    const sourceConfidence = adcDelta > 250 ? 90 : adcDelta > 100 ? 78 : 60;
+    const sourceConfidence = isSingleSensor ? 95 : adcDelta > 250 ? 90 : adcDelta > 100 ? 78 : 60;
 
     const leakClassification: OllamaReport['leakClassification'] = isAlarm
       ? 'LPG / Propane / Combustible'
@@ -452,66 +458,74 @@ Write in a crisp, professional, safety-first tone.`;
       ? 'Smoke / Combustion Particle'
       : 'Clean Air Baseline';
 
-    const dispersionVector = s1Adc > s2Adc + 100
+    const dispersionVector = isSingleSensor
+      ? isAlarm
+        ? `Surge of +${adcDelta} ADC above clean-air baseline detected at GPIO 34. Exhaust fan relay (GPIO 25) actively purging zone.`
+        : `Single-node baseline steady at ${s1Adc} ADC (+${adcDelta} ADC surge). Exhaust fan in standby.`
+      : s1Adc > s2Adc + 100
       ? `Gas concentration gradient concentrated at ${s1?.location || 'Kitchen'} (Delta: +${s1Adc - s2Adc} ADC). Natural airflow carries residual particles toward secondary zone.`
       : s2Adc > s1Adc + 100
       ? `Gas accumulation localized at ${s2?.location || 'Living Room'} (Delta: +${s2Adc - s1Adc} ADC).`
       : 'Both sensor nodes indicate equal atmospheric concentration.';
 
     const summary = isAlarm
-      ? `CRITICAL GAS LEAK ALERT: Elevated hydrocarbon concentration (${peakAdc} ADC) has breached the safety threshold of ${threshold} ADC at ${suspectedSource}. Immediate emergency isolation required.`
+      ? `CRITICAL GAS LEAK ALERT: Elevated hydrocarbon concentration (${peakAdc} ADC) has breached the safety threshold of ${threshold} ADC at ${suspectedSource}. Exhaust fan (GPIO 25) and alarm buzzer (GPIO 26) activated.`
       : isElevated
-      ? `ELEVATED READINGS: Telemetry is elevated (${peakAdc} ADC) above the standard 3.3V baseline (~700-900 ADC). Monitor for upward trajectory.`
+      ? `ELEVATED READINGS: Telemetry is elevated (${peakAdc} ADC) above clean-air baseline. Monitor for upward trajectory.`
+      : isSingleSensor
+      ? `ATMOSPHERIC INTEGRITY NORMAL: MQ-2 sensor (GPIO 34) reports safe clean air (${s1Adc} ADC). Zero combustible threat detected.`
       : `ATMOSPHERIC INTEGRITY NORMAL: Dual MQ-2 nodes report safe clean air baselines (${s1Adc} and ${s2Adc} ADC). Zero combustible threat detected.`;
 
     const sopChecklist: OllamaSOPItem[] = isAlarm
       ? [
           { id: 'sop-1', task: 'Evacuate all occupants from the building immediately.', priority: 'CRITICAL', detail: 'Do not hesitate or gather belongings', completed: false },
           { id: 'sop-2', task: 'Shut off the main LPG cylinder valve or gas meter supply valve.', priority: 'CRITICAL', detail: 'Turn valve clockwise until sealed', completed: false },
-          { id: 'sop-3', task: 'Open all windows, patio doors, and external vents for cross-ventilation.', priority: 'HIGH', detail: 'Dissipate combustible accumulation', completed: false },
-          { id: 'sop-4', task: 'STRICTLY PROHIBITED: Do not operate light switches, fans, or phones.', priority: 'HIGH', detail: 'Prevent electrical spark ignition', completed: false },
+          { id: 'sop-3', task: 'Allow automated 5V exhaust fan (GPIO 25) & open windows to purge gas.', priority: 'HIGH', detail: 'Dissipate combustible accumulation', completed: false },
+          { id: 'sop-4', task: 'STRICTLY PROHIBITED: Do not toggle AC wall switches or use open flames.', priority: 'HIGH', detail: 'Prevent electrical spark ignition', completed: false },
           { id: 'sop-5', task: 'Contact the local Gas Emergency Service or Fire Department from outside.', priority: 'MEDIUM', detail: 'Wait for professional clearance', completed: false },
         ]
       : [
-          { id: 'sop-1', task: 'Maintain normal kitchen and living room cross-ventilation.', priority: 'MEDIUM', detail: 'Standard air circulation hygiene', completed: false },
-          { id: 'sop-2', task: 'Verify both MQ-2 sensor heaters have completed initial warm-up.', priority: 'MEDIUM', detail: '3.3V sensor baseline stabilization', completed: false },
+          { id: 'sop-1', task: 'Maintain normal room cross-ventilation.', priority: 'MEDIUM', detail: 'Standard air circulation hygiene', completed: false },
+          { id: 'sop-2', task: 'Verify MQ-2 heater (5V VIN) baseline calibration via Tare button.', priority: 'MEDIUM', detail: 'Sensor baseline stabilization', completed: false },
           { id: 'sop-3', task: 'Ensure gas stove knobs and LPG regulator clamps are securely tightened.', priority: 'HIGH', detail: 'Preventative inspection routine', completed: false },
-          { id: 'sop-4', task: 'Inspect flexible gas hose for any mechanical wear, hardening, or cracking.', priority: 'HIGH', detail: 'Annual safety compliance', completed: false },
+          { id: 'sop-4', task: 'Verify 5V exhaust fan relay (GPIO 25) battery charge and Auto mode.', priority: 'HIGH', detail: 'Automated mitigation readiness', completed: false },
         ];
 
     const locations: OllamaLocationAssessment[] = [
       {
-        location: s1?.location || 'Kitchen / Cooking Area',
+        location: s1?.location || 'Primary Monitoring Zone (GPIO 34)',
         sensorId: 's1',
         adc: s1Adc,
         risk: s1Adc >= threshold ? 'CRITICAL' : s1Adc >= threshold - 400 ? 'ELEVATED' : 'SAFE',
         observation: s1Adc >= threshold
-          ? 'Threshold breached. High combustible gas concentration.'
-          : 'Baseline atmospheric reading within safe 3.3V range.',
+          ? 'Threshold breached. High combustible gas concentration — exhaust fan active.'
+          : 'Baseline atmospheric reading within safe range.',
       },
-      {
-        location: s2?.location || 'Living Room / Cylinder Storage',
-        sensorId: 's2',
-        adc: s2Adc,
-        risk: s2Adc >= threshold ? 'CRITICAL' : s2Adc >= threshold - 400 ? 'ELEVATED' : 'SAFE',
-        observation: s2Adc >= threshold
-          ? 'Threshold breached. Severe gas accumulation in secondary zone.'
-          : 'Baseline atmospheric reading within safe 3.3V range.',
-      },
+      ...(s2
+        ? [
+            {
+              location: s2.location || 'Living Room / Cylinder Storage',
+              sensorId: 's2',
+              adc: s2Adc,
+              risk: (s2Adc >= threshold ? 'CRITICAL' : s2Adc >= threshold - 400 ? 'ELEVATED' : 'SAFE') as OllamaLocationAssessment['risk'],
+              observation: s2Adc >= threshold
+                ? 'Threshold breached. Severe gas accumulation in secondary zone.'
+                : 'Baseline atmospheric reading within safe range.',
+            },
+          ]
+        : []),
     ];
 
     const explanation = `### AERIS Industrial Gas Safety Intelligence Report
 *Generated via Telemetry Rule Engine (Ollama: ${reason})*
 
-**1. Sensor Telemetry Overview (3.3V Calibration):**
-- **${s1?.name || 'Primary Node'} (${s1?.location || 'Kitchen'}):** ${s1Adc} ADC (Pin Voltage: ${(((s1Adc / 4095) * 3.3).toFixed(2))}V)
-- **${s2?.name || 'Secondary Node'} (${s2?.location || 'Living Room'}):** ${s2Adc} ADC (Pin Voltage: ${(((s2Adc / 4095) * 3.3).toFixed(2))}V)
-- **Zone Differential:** ${adcDelta} ADC (${s1Adc > s2Adc ? 'Kitchen concentration dominates' : s2Adc > s1Adc ? 'Living room concentration dominates' : 'Equal dispersion'})
+**1. Sensor Telemetry Overview:**
+- **${s1?.name || 'MQ-2 Gas Sensor'} (${s1?.location || 'GPIO 34'}):** ${s1Adc} ADC (Voltage: ${(((s1Adc / 4095) * 3.3).toFixed(2))}V)
+${s2 ? `- **${s2.name || 'Secondary Node'} (${s2.location || 'Living Room'}):** ${s2Adc} ADC (Voltage: ${(((s2Adc / 4095) * 3.3).toFixed(2))}V)\n` : ''}- **Safety Interlock (GPIO 25 Exhaust Fan + GPIO 26 Buzzer):** ${isAlarm ? 'ACTIVE / PURGING' : 'STANDBY (AUTO)'}
 
 **2. Physical & Chemical Assessment:**
-The MQ-2 internal tin dioxide (SnO2) sensing element changes conductivity in the presence of deoxidizing gases (LPG, propane, methane, butane, smoke).
-With the sensors powered from 3.3V, clean atmospheric air registers between 700 - 900 ADC.
-Current status: **${isAlarm ? '⚠️ HAZARDOUS ATMOSPHERIC BREACH' : '✓ ATMOSPHERE SECURE'}**
+The MQ-2 tin dioxide (SnO2) sensing element reduces resistance in the presence of combustible gases (LPG, propane, methane, butane, smoke).
+Current status: **${isAlarm ? 'HAZARDOUS ATMOSPHERIC BREACH' : 'ATMOSPHERE SECURE'}**
 
 **3. Actionable Directives:**
 ${sopChecklist.map((s, i) => `${i + 1}. [${s.priority}] ${s.task}`).join('\n')}
