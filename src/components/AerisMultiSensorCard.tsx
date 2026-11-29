@@ -50,49 +50,23 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
     setTimeout(() => setBuzzerTesting(false), 800);
   };
 
-  // Ensure dual sensors are always present
+  // Display sensors list
   let displaySensors: SensorNode[] = [...(sensors || [])];
   if (displaySensors.length === 0) {
     displaySensors = [
       {
         id: 's1',
-        name: 'Sensor 1 (Kitchen)',
-        location: 'Kitchen / Cooking Area',
+        name: 'MQ-2 Gas Sensor',
+        location: 'Primary Monitoring Zone (GPIO 34)',
         pin: 34,
-        adc: 480,
-        pinVoltage: 0.39,
-        sensorVoltage: 0.39,
-        threshold,
-        alarm: false,
-        status: 'normal',
-      },
-      {
-        id: 's2',
-        name: 'Sensor 2 (Living Room)',
-        location: 'Living Room / Cylinder Storage',
-        pin: 35,
-        adc: 1060,
-        pinVoltage: 0.85,
-        sensorVoltage: 0.85,
+        adc: 680,
+        pinVoltage: 0.55,
+        sensorVoltage: 0.55,
         threshold,
         alarm: false,
         status: 'normal',
       },
     ];
-  } else if (displaySensors.length === 1) {
-    const s1 = displaySensors[0];
-    displaySensors.push({
-      id: 's2',
-      name: 'Sensor 2 (Living Room)',
-      location: 'Living Room / Cylinder Storage',
-      pin: 35,
-      adc: Math.round(s1.adc * 2.1),
-      pinVoltage: Number(((s1.pinVoltage || 0.4) * 2.1).toFixed(2)),
-      sensorVoltage: Number(((s1.sensorVoltage || 0.4) * 2.1).toFixed(2)),
-      threshold,
-      alarm: false,
-      status: 'normal',
-    });
   }
 
   // Auto-calibrate clean air baseline
@@ -116,7 +90,7 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
 
   return (
     <div className="bg-white rounded-3xl p-6 border border-[#EAE4D9]/80 shadow-xs transition-all hover:shadow-md space-y-5">
-      {/* Header with Multi-Location Title & Action Buttons */}
+      {/* Header with Title & Action Buttons */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[#F2ECE4]">
         <div className="flex items-center space-x-3">
           <div className="w-10 h-10 rounded-2xl bg-[#F6F2EC] flex items-center justify-center text-[#9E4A3B]">
@@ -125,19 +99,21 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
           <div>
             <div className="flex items-center space-x-2">
               <h3 className="font-extrabold text-[#1A1D20] text-base tracking-tight">
-                Multi-Location MQ-2 Sensors
+                {displaySensors.length > 1 ? 'Multi-Location MQ-2 Sensors' : 'MQ-2 Gas Sensor'}
               </h3>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-[#EDE7DF] text-[#6B5E51] uppercase">
-                {displaySensors.length} Zones
+                {displaySensors.length} {displaySensors.length === 1 ? 'Zone Active' : 'Zones'}
               </span>
             </div>
             <p className="text-xs text-aeris-textMuted mt-0.5">
-              Dual ESP32 gas detection nodes with per-sensor clean-air baseline calibration
+              {displaySensors.length === 1
+                ? 'ESP32 Precision gas detection node on GPIO 34 with acoustic alarm & live telemetry'
+                : 'Dual ESP32 gas detection nodes with per-sensor clean-air baseline calibration'}
             </p>
           </div>
         </div>
 
-        {/* Action Controls: Tare Button & View Switcher */}
+        {/* Action Controls: Tare Button, Buzzer Test & View Switcher */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Test Buzzer Button */}
           <button
@@ -149,15 +125,17 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
             <span>{buzzerTesting ? 'Beeping...' : 'Test Buzzer'}</span>
           </button>
 
-          {/* Why are voltages different info button */}
-          <button
-            onClick={() => setShowExplanation(!showExplanation)}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#FAF7F2] text-[#6C7177] border border-[#EAE4D9] hover:text-[#1A1D20] flex items-center space-x-1 transition-all cursor-pointer"
-            title="Learn why the two sensors have different baseline voltages"
-          >
-            <HelpCircle className="w-3.5 h-3.5 text-[#9E4A3B]" />
-            <span className="hidden md:inline">Why Voltage Differs?</span>
-          </button>
+          {/* Why are voltages different info button (only for multi-sensor setups) */}
+          {displaySensors.length > 1 && (
+            <button
+              onClick={() => setShowExplanation(!showExplanation)}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#FAF7F2] text-[#6C7177] border border-[#EAE4D9] hover:text-[#1A1D20] flex items-center space-x-1 transition-all cursor-pointer"
+              title="Learn why the two sensors have different baseline voltages"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[#9E4A3B]" />
+              <span className="hidden md:inline">Why Voltage Differs?</span>
+            </button>
+          )}
 
           {/* Clean Air Baseline Tare Button */}
           <button
@@ -167,47 +145,49 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
                 ? 'bg-emerald-600 text-white border-emerald-600'
                 : 'bg-[#9E4A3B] text-white hover:bg-[#853C2E] border-[#9E4A3B]'
             }`}
-            title="Set current room air as clean zero baseline for both sensors"
+            title="Set current room air as clean zero baseline"
           >
             {calibratedSuccess ? (
               <>
                 <Check className="w-3.5 h-3.5 stroke-[3]" />
-                <span>Baselines Calibrated!</span>
+                <span>Baseline Calibrated!</span>
               </>
             ) : (
               <>
                 <Sliders className="w-3.5 h-3.5" />
-                <span>Calibrate Baselines (Tare)</span>
+                <span>Calibrate Baseline (Tare)</span>
               </>
             )}
           </button>
 
-          {/* Sensor View Switcher */}
-          <div className="flex items-center bg-[#F6F2EC] p-1 rounded-2xl">
-            <button
-              onClick={() => onSelectSensor('all')}
-              className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                selectedSensorId === 'all'
-                  ? 'bg-white text-[#1A1D20] shadow-xs'
-                  : 'text-aeris-textSecondary hover:text-aeris-textPrimary'
-              }`}
-            >
-              All Zones
-            </button>
-            {displaySensors.map((sensor) => (
+          {/* Sensor View Switcher (only for multi-sensor setups) */}
+          {displaySensors.length > 1 && (
+            <div className="flex items-center bg-[#F6F2EC] p-1 rounded-2xl">
               <button
-                key={sensor.id}
-                onClick={() => onSelectSensor(sensor.id)}
+                onClick={() => onSelectSensor('all')}
                 className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  selectedSensorId === sensor.id
+                  selectedSensorId === 'all'
                     ? 'bg-white text-[#1A1D20] shadow-xs'
                     : 'text-aeris-textSecondary hover:text-aeris-textPrimary'
                 }`}
               >
-                {sensor.id === 's1' ? 'Kitchen' : 'Living Room'}
+                All Zones
               </button>
-            ))}
-          </div>
+              {displaySensors.map((sensor) => (
+                <button
+                  key={sensor.id}
+                  onClick={() => onSelectSensor(sensor.id)}
+                  className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    selectedSensorId === sensor.id
+                      ? 'bg-white text-[#1A1D20] shadow-xs'
+                      : 'text-aeris-textSecondary hover:text-aeris-textPrimary'
+                  }`}
+                >
+                  {sensor.id === 's1' ? 'Kitchen' : 'Living Room'}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -228,7 +208,7 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
       )}
 
       {/* Sensor Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className={`grid grid-cols-1 ${displaySensors.length > 1 ? 'md:grid-cols-2' : ''} gap-4`}>
         {displaySensors.map((sensor) => {
           const isSelected = selectedSensorId === 'all' || selectedSensorId === sensor.id;
           const baseline = baselines[sensor.id] || (sensor.id === 's1' ? 480 : 1080);

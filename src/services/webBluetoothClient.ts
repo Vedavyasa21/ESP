@@ -264,6 +264,53 @@ export class WebBluetoothClient {
             buzzer: isAlarm,
           };
         }
+      } else if (parts.length >= 4) {
+        // Single Sensor Payload: MQ2_DATA,currentAdc,adcMv,volt[,alarmState,baseline,deltaSurge,threshold]
+        const raw1 = parseInt(parts[1], 10);
+        const adcMv1 = parseInt(parts[2], 10);
+        const volt1 = parseFloat(parts[3]);
+
+        if (!isNaN(raw1) && raw1 >= 0 && raw1 <= 4095) {
+          const hwAlarm = parts.length >= 5 ? parts[4] === '1' : null;
+          const baseHw = parts.length >= 6 ? parseInt(parts[5], 10) : 650;
+          const deltaHw = parts.length >= 7 ? parseInt(parts[6], 10) : Math.max(0, raw1 - baseHw);
+          const threshHw = parts.length >= 8 ? parseInt(parts[7], 10) : threshold;
+
+          const isAlarm = hwAlarm !== null ? hwAlarm : (raw1 >= threshHw || deltaHw >= 600);
+
+          const sensor1: SensorNode = {
+            id: 's1',
+            name: 'MQ-2 Gas Sensor',
+            location: 'Active Gas Monitoring Zone',
+            pin: 34,
+            adc: raw1,
+            baseline: baseHw,
+            deltaAdc: deltaHw,
+            adcVoltage_mV: adcMv1,
+            pinVoltage: Number((adcMv1 / 1000).toFixed(2)),
+            sensorVoltage: volt1,
+            threshold: threshHw,
+            thresholdLow: Math.max(100, threshHw - 200),
+            alarm: isAlarm,
+            status: isAlarm ? 'critical' : deltaHw > 250 ? 'warning' : 'normal',
+          };
+
+          return {
+            adc: raw1,
+            threshold: threshHw,
+            thresholdLow: Math.max(100, threshHw - 200),
+            alarm: isAlarm,
+            ready: true,
+            board: 'esp32',
+            pinVoltage: sensor1.pinVoltage,
+            sensorVoltage: sensor1.sensorVoltage,
+            sensors: [sensor1],
+            sensor1,
+            green_led: !isAlarm,
+            red_led: isAlarm,
+            buzzer: isAlarm,
+          };
+        }
       }
     }
 

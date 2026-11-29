@@ -394,14 +394,14 @@ ${latestReport.explanation}
           </div>
         </div>
 
-        {/* Location 1 (Kitchen) Snapshot */}
+        {/* Location 1 (Primary Node) Snapshot */}
         <div className="bg-white rounded-3xl p-5 border border-[#EAE4D9]/80 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center space-x-1.5">
                 <MapPin className="w-4 h-4 text-[#9E4A3B]" />
                 <span className="text-xs font-bold text-[#1A1D20]">
-                  {s1?.name || 'Sensor 1 (Kitchen)'}
+                  {s1?.name || 'MQ-2 Gas Sensor (GPIO 34)'}
                 </span>
               </div>
               <span
@@ -424,45 +424,73 @@ ${latestReport.explanation}
             </p>
           </div>
           <div className="pt-2 border-t border-[#F2ECE4] flex justify-between items-center text-[11px]">
-            <span className="text-aeris-textMuted">Baseline: ~700-900</span>
-            <span className="font-bold text-[#1A1D20]">Trip: {threshold}</span>
+            <span className="text-aeris-textMuted">Clean Baseline: ~{s1?.baseline || 650} ADC</span>
+            <span className="font-bold text-[#1A1D20]">Trip: {threshold} ADC</span>
           </div>
         </div>
 
-        {/* Location 2 (Living Room) Snapshot */}
-        <div className="bg-white rounded-3xl p-5 border border-[#EAE4D9]/80 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center space-x-1.5">
-                <MapPin className="w-4 h-4 text-[#D97706]" />
-                <span className="text-xs font-bold text-[#1A1D20]">
-                  {s2?.name || 'Sensor 2 (Living Room)'}
+        {/* Location 2 (if present) OR Hardware Alarm Guard */}
+        {s2 ? (
+          <div className="bg-white rounded-3xl p-5 border border-[#EAE4D9]/80 shadow-xs flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center space-x-1.5">
+                  <MapPin className="w-4 h-4 text-[#D97706]" />
+                  <span className="text-xs font-bold text-[#1A1D20]">
+                    {s2.name || 'Sensor 2'}
+                  </span>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                    s2Adc >= threshold
+                      ? 'bg-[#FBE4E0] text-[#9E4A3B]'
+                      : s2Adc >= threshold - 400
+                      ? 'bg-[#FFF2D6] text-[#D97706]'
+                      : 'bg-[#EAE4D9] text-[#2E5A44]'
+                  }`}
+                >
+                  {s2Adc >= threshold ? 'Alarm' : s2Adc >= threshold - 400 ? 'Elevated' : 'Safe'}
                 </span>
               </div>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                  s2Adc >= threshold
-                    ? 'bg-[#FBE4E0] text-[#9E4A3B]'
-                    : s2Adc >= threshold - 400
-                    ? 'bg-[#FFF2D6] text-[#D97706]'
-                    : 'bg-[#EAE4D9] text-[#2E5A44]'
-                }`}
-              >
-                {s2Adc >= threshold ? 'Alarm' : s2Adc >= threshold - 400 ? 'Elevated' : 'Safe'}
-              </span>
+              <div className="text-2xl font-black text-[#1A1D20] tracking-tight">
+                {s2Adc.toLocaleString()} <span className="text-xs font-normal text-aeris-textMuted">ADC</span>
+              </div>
+              <p className="text-xs text-[#71787E] mt-1">
+                Voltage: {(((s2Adc / 4095) * 3.3).toFixed(2))} V (GPIO {s2.pin || 35})
+              </p>
             </div>
-            <div className="text-2xl font-black text-[#1A1D20] tracking-tight">
-              {s2Adc.toLocaleString()} <span className="text-xs font-normal text-aeris-textMuted">ADC</span>
+            <div className="pt-2 border-t border-[#F2ECE4] flex justify-between items-center text-[11px]">
+              <span className="text-aeris-textMuted">Clean Baseline: ~{s2.baseline || 1060} ADC</span>
+              <span className="font-bold text-[#1A1D20]">Trip: {threshold} ADC</span>
             </div>
-            <p className="text-xs text-[#71787E] mt-1">
-              Voltage: {(((s2Adc / 4095) * 3.3).toFixed(2))} V (GPIO {s2?.pin || 35})
-            </p>
           </div>
-          <div className="pt-2 border-t border-[#F2ECE4] flex justify-between items-center text-[11px]">
-            <span className="text-aeris-textMuted">Baseline: ~700-900</span>
-            <span className="font-bold text-[#1A1D20]">Trip: {threshold}</span>
+        ) : (
+          <div className="bg-white rounded-3xl p-5 border border-[#EAE4D9]/80 shadow-xs flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center space-x-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#2E5A44]" />
+                  <span className="text-xs font-bold text-[#1A1D20]">
+                    Hardware & Alarm Guard
+                  </span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-[#EAE4D9] text-[#2E5A44]">
+                  Active
+                </span>
+              </div>
+              <div className="text-xl font-black text-[#1A1D20] tracking-tight">
+                GPIO 26 Siren Active
+              </div>
+              <p className="text-xs text-[#71787E] mt-1">
+                Gas Surge: +{s1?.deltaAdc ?? Math.max(0, s1Adc - (s1?.baseline || 650))} ADC (Alarm at +600)
+              </p>
+            </div>
+            <div className="pt-2 border-t border-[#F2ECE4] flex justify-between items-center text-[11px]">
+              <span className="text-aeris-textMuted">Auto-Tare Calibration</span>
+              <span className="font-bold text-[#2E5A44]">Active & Calibrated</span>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Main AI Report Container */}
@@ -639,11 +667,11 @@ ${latestReport.explanation}
                   </span>
                 </div>
 
-                {/* Comparative Level Bars */}
+                {/* Level Bar(s) */}
                 <div className="space-y-2">
                   <div>
                     <div className="flex justify-between text-xs font-bold text-[#1A1D20] mb-1">
-                      <span>{s1?.name || 'Kitchen Node (GPIO 34)'}</span>
+                      <span>{s1?.name || 'Primary Gas Node (GPIO 34)'}</span>
                       <span>{s1Adc} / {threshold} ADC</span>
                     </div>
                     <div className="w-full bg-[#EAE4D9] rounded-full h-3 overflow-hidden">
@@ -656,20 +684,22 @@ ${latestReport.explanation}
                     </div>
                   </div>
 
-                  <div>
-                    <div className="flex justify-between text-xs font-bold text-[#1A1D20] mb-1">
-                      <span>{s2?.name || 'Living Room Node (GPIO 35)'}</span>
-                      <span>{s2Adc} / {threshold} ADC</span>
+                  {s2 && (
+                    <div>
+                      <div className="flex justify-between text-xs font-bold text-[#1A1D20] mb-1">
+                        <span>{s2.name || 'Secondary Node (GPIO 35)'}</span>
+                        <span>{s2Adc} / {threshold} ADC</span>
+                      </div>
+                      <div className="w-full bg-[#EAE4D9] rounded-full h-3 overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-700 ${
+                            s2Adc >= threshold ? 'bg-[#9E4A3B]' : s2Adc >= threshold - 400 ? 'bg-[#D97706]' : 'bg-[#2E5A44]'
+                          }`}
+                          style={{ width: `${Math.min(100, (s2Adc / threshold) * 100)}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="w-full bg-[#EAE4D9] rounded-full h-3 overflow-hidden">
-                      <div
-                        className={`h-full transition-all duration-700 ${
-                          s2Adc >= threshold ? 'bg-[#9E4A3B]' : s2Adc >= threshold - 400 ? 'bg-[#D97706]' : 'bg-[#2E5A44]'
-                        }`}
-                        style={{ width: `${Math.min(100, (s2Adc / threshold) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Diffusion Vector Chip */}

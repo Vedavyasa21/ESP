@@ -283,55 +283,48 @@ export class WebSerialClient {
             };
           }
         } else if (parts.length >= 4) {
-          // Single Sensor Payload
+          // Single Sensor Payload: MQ2_DATA,currentAdc,adcMv,volt[,alarmState,baseline,deltaSurge,threshold]
           const raw1 = parseInt(parts[1], 10);
           const adcMv1 = parseInt(parts[2], 10);
           const volt1 = parseFloat(parts[3]);
 
           if (!isNaN(raw1) && raw1 >= 0 && raw1 <= 4095) {
-            const isAlarm = raw1 >= threshold;
+            const smooth1 = this.filterSample(this.s1Window, raw1);
+            const hwAlarm = parts.length >= 5 ? parts[4] === '1' : null;
+            const baseHw = parts.length >= 6 ? parseInt(parts[5], 10) : 650;
+            const deltaHw = parts.length >= 7 ? parseInt(parts[6], 10) : Math.max(0, smooth1 - baseHw);
+            const threshHw = parts.length >= 8 ? parseInt(parts[7], 10) : threshold;
+
+            const isAlarm = hwAlarm !== null ? hwAlarm : (smooth1 >= threshHw || deltaHw >= 600);
+
             const sensor1: SensorNode = {
               id: 's1',
-              name: 'Sensor 1 (Kitchen)',
-              location: 'Kitchen / Cooking Area',
+              name: 'MQ-2 Gas Sensor',
+              location: 'Active Gas Monitoring Zone',
               pin: 34,
-              adc: raw1,
+              adc: smooth1,
+              baseline: baseHw,
+              deltaAdc: deltaHw,
               adcVoltage_mV: adcMv1,
               pinVoltage: Number((adcMv1 / 1000).toFixed(2)),
               sensorVoltage: volt1,
-              threshold,
-              thresholdLow: Math.max(100, threshold - 150),
+              threshold: threshHw,
+              thresholdLow: Math.max(100, threshHw - 200),
               alarm: isAlarm,
-              status: isAlarm ? 'critical' : raw1 > threshold - 400 ? 'warning' : 'normal',
-            };
-
-            const sensor2: SensorNode = {
-              id: 's2',
-              name: 'Sensor 2 (Living Room)',
-              location: 'Living Room / Cylinder Storage',
-              pin: 35,
-              adc: Math.round(raw1 * 0.75),
-              adcVoltage_mV: Math.round(adcMv1 * 0.75),
-              pinVoltage: Number(((adcMv1 * 0.75) / 1000).toFixed(2)),
-              sensorVoltage: Number((volt1 * 0.75).toFixed(2)),
-              threshold,
-              thresholdLow: Math.max(100, threshold - 150),
-              alarm: false,
-              status: 'normal',
+              status: isAlarm ? 'critical' : deltaHw > 250 ? 'warning' : 'normal',
             };
 
             return {
-              adc: raw1,
-              threshold,
-              thresholdLow: Math.max(100, threshold - 150),
+              adc: smooth1,
+              threshold: threshHw,
+              thresholdLow: Math.max(100, threshHw - 200),
               alarm: isAlarm,
               ready: true,
               board: 'esp32',
               pinVoltage: sensor1.pinVoltage,
               sensorVoltage: sensor1.sensorVoltage,
-              sensors: [sensor1, sensor2],
+              sensors: [sensor1],
               sensor1,
-              sensor2,
               green_led: !isAlarm,
               red_led: isAlarm,
               buzzer: isAlarm,
