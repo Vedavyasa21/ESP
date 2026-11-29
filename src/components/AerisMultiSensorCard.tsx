@@ -46,7 +46,7 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
   const [calibratedSuccess, setCalibratedSuccess] = useState<boolean>(false);
   const [buzzerTesting, setBuzzerTesting] = useState<boolean>(false);
   const [showExplanation, setShowExplanation] = useState<boolean>(false);
-  const [relayActiveLow, setRelayActiveLow] = useState<boolean>(false);
+  const [relayActiveLow, setRelayActiveLow] = useState<boolean>(true);
 
   // Send command over both Serial & BLE
   const sendDualCommand = async (cmd: string) => {
