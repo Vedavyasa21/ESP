@@ -65,6 +65,21 @@ export class WebSerialClient {
     isStm32Likely: false,
   };
 
+  private s1Window: number[] = [];
+  private s2Window: number[] = [];
+
+  private getMedian(arr: number[]): number {
+    if (arr.length === 0) return 0;
+    const sorted = [...arr].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  }
+
+  private filterSample(window: number[], val: number): number {
+    window.push(val);
+    if (window.length > 5) window.shift();
+    return this.getMedian(window);
+  }
+
   public async sendCommand(cmd: string): Promise<void> {
     if (!this.port || !this.port.writable) return;
     try {
@@ -198,8 +213,11 @@ export class WebSerialClient {
           const volt2 = parseFloat(parts[6]);
 
           if (!isNaN(raw1) && !isNaN(raw2)) {
-            const isAlarm1 = raw1 >= threshold;
-            const isAlarm2 = raw2 >= threshold;
+            const smooth1 = this.filterSample(this.s1Window, raw1);
+            const smooth2 = this.filterSample(this.s2Window, raw2);
+
+            const isAlarm1 = smooth1 >= threshold;
+            const isAlarm2 = smooth2 >= threshold;
             const isAlarm = isAlarm1 || isAlarm2;
 
             const sensor1: SensorNode = {
@@ -207,14 +225,14 @@ export class WebSerialClient {
               name: 'Sensor 1 (Kitchen)',
               location: 'Kitchen / Cooking Area',
               pin: 34,
-              adc: raw1,
+              adc: smooth1,
               adcVoltage_mV: adcMv1,
               pinVoltage: Number((adcMv1 / 1000).toFixed(2)),
               sensorVoltage: volt1,
               threshold,
               thresholdLow: Math.max(100, threshold - 150),
               alarm: isAlarm1,
-              status: isAlarm1 ? 'critical' : raw1 > threshold - 400 ? 'warning' : 'normal',
+              status: isAlarm1 ? 'critical' : smooth1 > threshold - 400 ? 'warning' : 'normal',
             };
 
             const sensor2: SensorNode = {
@@ -222,18 +240,18 @@ export class WebSerialClient {
               name: 'Sensor 2 (Living Room)',
               location: 'Living Room / Cylinder Storage',
               pin: 35,
-              adc: raw2,
+              adc: smooth2,
               adcVoltage_mV: adcMv2,
               pinVoltage: Number((adcMv2 / 1000).toFixed(2)),
               sensorVoltage: volt2,
               threshold,
               thresholdLow: Math.max(100, threshold - 150),
               alarm: isAlarm2,
-              status: isAlarm2 ? 'critical' : raw2 > threshold - 400 ? 'warning' : 'normal',
+              status: isAlarm2 ? 'critical' : smooth2 > threshold - 400 ? 'warning' : 'normal',
             };
 
             return {
-              adc: Math.max(raw1, raw2),
+              adc: Math.max(smooth1, smooth2),
               threshold,
               thresholdLow: Math.max(100, threshold - 150),
               alarm: isAlarm,
