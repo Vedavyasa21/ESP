@@ -204,6 +204,7 @@ export class WebSerialClient {
 
         if (parts.length >= 7) {
           // Dual Sensor Payload
+          // Format: MQ2_DATA,raw1,adcMv1,volt1,raw2,adcMv2,volt2[,alarmState,delta1,delta2,baseline1,baseline2]
           const raw1 = parseInt(parts[1], 10);
           const adcMv1 = parseInt(parts[2], 10);
           const volt1 = parseFloat(parts[3]);
@@ -212,13 +213,23 @@ export class WebSerialClient {
           const adcMv2 = parseInt(parts[5], 10);
           const volt2 = parseFloat(parts[6]);
 
+          const hwAlarm = parts.length >= 8 ? parts[7] === '1' : null;
+          const delta1Hw = parts.length >= 10 ? parseInt(parts[8], 10) : undefined;
+          const delta2Hw = parts.length >= 10 ? parseInt(parts[9], 10) : undefined;
+          const base1Hw = parts.length >= 12 ? parseInt(parts[10], 10) : undefined;
+          const base2Hw = parts.length >= 12 ? parseInt(parts[11], 10) : undefined;
+
           if (!isNaN(raw1) && !isNaN(raw2)) {
             const smooth1 = this.filterSample(this.s1Window, raw1);
             const smooth2 = this.filterSample(this.s2Window, raw2);
 
-            const isAlarm1 = smooth1 >= threshold;
-            const isAlarm2 = smooth2 >= threshold;
-            const isAlarm = isAlarm1 || isAlarm2;
+            // Clean-air differential surge alarm check (+450 ADC counts surge or absolute cap)
+            const surge1 = delta1Hw !== undefined ? delta1Hw : Math.max(0, smooth1 - (base1Hw ?? 480));
+            const surge2 = delta2Hw !== undefined ? delta2Hw : Math.max(0, smooth2 - (base2Hw ?? 1060));
+
+            const isAlarm1 = hwAlarm !== null ? (hwAlarm && surge1 >= surge2) : (smooth1 >= threshold || surge1 >= 450);
+            const isAlarm2 = hwAlarm !== null ? (hwAlarm && surge2 > surge1) : (smooth2 >= threshold || surge2 >= 450);
+            const isAlarm = hwAlarm !== null ? hwAlarm : (isAlarm1 || isAlarm2);
 
             const sensor1: SensorNode = {
               id: 's1',
@@ -226,13 +237,15 @@ export class WebSerialClient {
               location: 'Kitchen / Cooking Area',
               pin: 34,
               adc: smooth1,
+              baseline: base1Hw ?? 480,
+              deltaAdc: surge1,
               adcVoltage_mV: adcMv1,
               pinVoltage: Number((adcMv1 / 1000).toFixed(2)),
               sensorVoltage: volt1,
               threshold,
               thresholdLow: Math.max(100, threshold - 150),
               alarm: isAlarm1,
-              status: isAlarm1 ? 'critical' : smooth1 > threshold - 400 ? 'warning' : 'normal',
+              status: isAlarm1 ? 'critical' : surge1 > 200 ? 'warning' : 'normal',
             };
 
             const sensor2: SensorNode = {
@@ -241,13 +254,15 @@ export class WebSerialClient {
               location: 'Living Room / Cylinder Storage',
               pin: 35,
               adc: smooth2,
+              baseline: base2Hw ?? 1060,
+              deltaAdc: surge2,
               adcVoltage_mV: adcMv2,
               pinVoltage: Number((adcMv2 / 1000).toFixed(2)),
               sensorVoltage: volt2,
               threshold,
               thresholdLow: Math.max(100, threshold - 150),
               alarm: isAlarm2,
-              status: isAlarm2 ? 'critical' : smooth2 > threshold - 400 ? 'warning' : 'normal',
+              status: isAlarm2 ? 'critical' : surge2 > 200 ? 'warning' : 'normal',
             };
 
             return {

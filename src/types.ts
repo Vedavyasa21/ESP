@@ -28,6 +28,8 @@ export interface SensorNode {
   location: string; // 'Kitchen Area'
   pin: number; // e.g. 34, 35, 32
   adc: number;
+  baseline?: number; // Clean air baseline (tare)
+  deltaAdc?: number; // Relative rise above clean air baseline
   adcVoltage_mV?: number;
   pinVoltage?: number;
   sensorVoltage?: number;

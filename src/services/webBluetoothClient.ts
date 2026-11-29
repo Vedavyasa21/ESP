@@ -188,7 +188,7 @@ export class WebBluetoothClient {
     const clean = line.replace(/[\r\n]/g, '').trim();
     const threshold = this.currentThreshold;
 
-    // Pattern 1: Machine-Readable CSV -> MQ2_DATA,raw1,adcMv1,volt1,raw2,adcMv2,volt2
+    // Pattern 1: Machine-Readable CSV -> MQ2_DATA,raw1,adcMv1,volt1,raw2,adcMv2,volt2[,alarmState,delta1,delta2,base1,base2]
     if (clean.startsWith('MQ2_DATA,')) {
       const parts = clean.split(',');
       if (parts.length >= 7) {
@@ -199,10 +199,19 @@ export class WebBluetoothClient {
         const adcMv2 = parseInt(parts[5], 10);
         const volt2 = parseFloat(parts[6]);
 
+        const hwAlarm = parts.length >= 8 ? parts[7] === '1' : null;
+        const delta1Hw = parts.length >= 10 ? parseInt(parts[8], 10) : undefined;
+        const delta2Hw = parts.length >= 10 ? parseInt(parts[9], 10) : undefined;
+        const base1Hw = parts.length >= 12 ? parseInt(parts[10], 10) : undefined;
+        const base2Hw = parts.length >= 12 ? parseInt(parts[11], 10) : undefined;
+
         if (!isNaN(raw1) && !isNaN(raw2)) {
-          const isAlarm1 = raw1 >= threshold;
-          const isAlarm2 = raw2 >= threshold;
-          const isAlarm = isAlarm1 || isAlarm2;
+          const surge1 = delta1Hw !== undefined ? delta1Hw : Math.max(0, raw1 - (base1Hw ?? 480));
+          const surge2 = delta2Hw !== undefined ? delta2Hw : Math.max(0, raw2 - (base2Hw ?? 1060));
+
+          const isAlarm1 = hwAlarm !== null ? (hwAlarm && surge1 >= surge2) : (raw1 >= threshold || surge1 >= 450);
+          const isAlarm2 = hwAlarm !== null ? (hwAlarm && surge2 > surge1) : (raw2 >= threshold || surge2 >= 450);
+          const isAlarm = hwAlarm !== null ? hwAlarm : (isAlarm1 || isAlarm2);
 
           const sensor1: SensorNode = {
             id: 's1',
@@ -210,13 +219,15 @@ export class WebBluetoothClient {
             location: 'Kitchen / Stove Area',
             pin: 34,
             adc: raw1,
+            baseline: base1Hw ?? 480,
+            deltaAdc: surge1,
             adcVoltage_mV: adcMv1,
             pinVoltage: Number((adcMv1 / 1000).toFixed(2)),
             sensorVoltage: volt1,
             threshold,
             thresholdLow: Math.max(100, threshold - 200),
             alarm: isAlarm1,
-            status: isAlarm1 ? 'critical' : raw1 > threshold - 400 ? 'warning' : 'normal',
+            status: isAlarm1 ? 'critical' : surge1 > 200 ? 'warning' : 'normal',
           };
 
           const sensor2: SensorNode = {
@@ -225,13 +236,15 @@ export class WebBluetoothClient {
             location: 'Living Room / Cylinder Storage',
             pin: 35,
             adc: raw2,
+            baseline: base2Hw ?? 1060,
+            deltaAdc: surge2,
             adcVoltage_mV: adcMv2,
             pinVoltage: Number((adcMv2 / 1000).toFixed(2)),
             sensorVoltage: volt2,
             threshold,
             thresholdLow: Math.max(100, threshold - 200),
             alarm: isAlarm2,
-            status: isAlarm2 ? 'critical' : raw2 > threshold - 400 ? 'warning' : 'normal',
+            status: isAlarm2 ? 'critical' : surge2 > 200 ? 'warning' : 'normal',
           };
 
           return {
