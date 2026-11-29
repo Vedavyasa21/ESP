@@ -103,6 +103,10 @@ export const AerisReadingChartCard: React.FC<AerisReadingChartCardProps> = ({
                 <stop offset="5%" stopColor={strokeColor} stopOpacity={0.25} />
                 <stop offset="95%" stopColor={fillColor} stopOpacity={0.02} />
               </linearGradient>
+              <linearGradient id="aerisSensor2Grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#D97706" stopOpacity={0.22} />
+                <stop offset="95%" stopColor="#FEF3C7" stopOpacity={0.02} />
+              </linearGradient>
             </defs>
 
             <XAxis
@@ -125,11 +129,20 @@ export const AerisReadingChartCard: React.FC<AerisReadingChartCardProps> = ({
             <Tooltip
               content={({ active, payload }) => {
                 if (active && payload && payload.length) {
-                  const val = payload[0].value;
                   return (
-                    <div className="bg-white border border-aeris-border px-3 py-2 rounded-xl shadow-md text-xs font-medium text-aeris-textPrimary">
-                      <span className="text-aeris-textSecondary">Reading: </span>
-                      <strong className="text-sm font-extrabold">{val} ADC</strong>
+                    <div className="bg-white border border-aeris-border p-3 rounded-xl shadow-md text-xs font-medium space-y-1">
+                      {payload.map((entry, idx) => (
+                        <div key={idx} className="flex items-center space-x-2">
+                          <span
+                            className="w-2 h-2 rounded-full inline-block"
+                            style={{ backgroundColor: entry.color }}
+                          />
+                          <span className="text-aeris-textSecondary">{entry.name || 'Sensor'}:</span>
+                          <strong className="text-sm font-extrabold text-[#1A1D20]">
+                            {entry.value} ADC
+                          </strong>
+                        </div>
+                      ))}
                     </div>
                   );
                 }
@@ -145,10 +158,11 @@ export const AerisReadingChartCard: React.FC<AerisReadingChartCardProps> = ({
               strokeWidth={1.5}
             />
 
-            {/* Main Area Curve */}
+            {/* Sensor 1 Curve */}
             <Area
               type="monotone"
               dataKey="adc"
+              name="Sensor 1 (Kitchen)"
               stroke={strokeColor}
               strokeWidth={2.2}
               fill="url(#aerisMainGrad)"
@@ -156,18 +170,35 @@ export const AerisReadingChartCard: React.FC<AerisReadingChartCardProps> = ({
               activeDot={{ r: 5, fill: strokeColor, strokeWidth: 0 }}
               isAnimationActive={false}
             />
+
+            {/* Sensor 2 Curve */}
+            <Area
+              type="monotone"
+              dataKey="adc2"
+              name="Sensor 2 (Living Room)"
+              stroke="#D97706"
+              strokeWidth={2.2}
+              fill="url(#aerisSensor2Grad)"
+              dot={{ r: 3, fill: '#D97706', strokeWidth: 0 }}
+              activeDot={{ r: 5, fill: '#D97706', strokeWidth: 0 }}
+              isAnimationActive={false}
+            />
           </AreaChart>
         </ResponsiveContainer>
       </div>
 
       {/* Legend Footer Centered */}
-      <div className="flex items-center justify-center space-x-6 pt-3 text-xs font-semibold text-aeris-textSecondary">
+      <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6 pt-3 text-xs font-semibold text-aeris-textSecondary">
         <div className="flex items-center space-x-1.5">
           <span
             className="w-2.5 h-2.5 rounded-full inline-block"
             style={{ backgroundColor: strokeColor }}
           />
-          <span className="text-[11px] font-bold text-[#1A1D20]">ADC Value</span>
+          <span className="text-[11px] font-bold text-[#1A1D20]">S1 (Kitchen)</span>
+        </div>
+        <div className="flex items-center space-x-1.5">
+          <span className="w-2.5 h-2.5 rounded-full inline-block bg-[#D97706]" />
+          <span className="text-[11px] font-bold text-[#1A1D20]">S2 (Living Room)</span>
         </div>
         <div className="flex items-center space-x-1.5">
           <span className="w-3.5 h-0.5 border-t border-dashed border-[#C94A4A] inline-block" />

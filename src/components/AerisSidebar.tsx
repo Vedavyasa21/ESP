@@ -8,6 +8,7 @@ import {
   Leaf,
   Volume2,
   VolumeX,
+  Bot,
 } from 'lucide-react';
 import { BoardType, ConnectionMode, ConnectionStatus } from '../types';
 import { BOARD_PROFILES } from '../constants';
@@ -47,6 +48,7 @@ export const AerisSidebar: React.FC<AerisSidebarProps> = ({
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: Home },
     { id: 'live', label: 'Live Data', icon: Activity },
+    { id: 'ai_analysis', label: 'AI Intelligence', icon: Bot },
     { id: 'history', label: 'History', icon: History },
     { id: 'analytics', label: 'Analytics', icon: TrendingUp },
     { id: 'settings', label: 'Settings', icon: Settings },

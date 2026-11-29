@@ -17,6 +17,8 @@ import { AerisLiveDataView } from './components/AerisLiveDataView';
 import { AerisHistoryView } from './components/AerisHistoryView';
 import { AerisAnalyticsView } from './components/AerisAnalyticsView';
 import { AerisSettingsView } from './components/AerisSettingsView';
+import { AerisMultiSensorCard } from './components/AerisMultiSensorCard';
+import { AerisAIAnalysisView } from './components/AerisAIAnalysisView';
 import { EndpointSettingsModal } from './components/EndpointSettingsModal';
 import { AerisConnectionModal } from './components/AerisConnectionModal';
 
@@ -27,6 +29,8 @@ import {
   ConnectionMode,
   ReadingHistoryPoint,
   InferredHardwareState,
+  SensorNode,
+  OllamaReport,
 } from './types';
 import { BOARD_PROFILES, DEFAULT_ESP32_CONFIG } from './constants';
 import {
@@ -37,6 +41,7 @@ import {
 import { fetchCloudCurrent } from './services/cloudClient';
 import { alertService } from './services/audioAlert';
 import { webSerialClient } from './services/webSerialClient';
+import { ollamaService } from './services/ollamaClient';
 
 export const App: React.FC = () => {
   // Navigation & View State ('dashboard' | 'live' | 'history' | 'analytics' | 'settings')
@@ -92,14 +97,40 @@ export const App: React.FC = () => {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(new Date());
   const [lastSerialLine, setLastSerialLine] = useState<string>('');
   const [history, setHistory] = useState<ReadingHistoryPoint[]>([
-    { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 2740, threshold: 3200 },
-    { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 2790, threshold: 3200 },
-    { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 2820, threshold: 3200 },
-    { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 2845, threshold: 3200 },
-    { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 2810, threshold: 3200 },
-    { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 2805, threshold: 3200 },
-    { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 2815, threshold: 3200 },
+    { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 2740, adc2: 1180, threshold: 3200 },
+    { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 2790, adc2: 1210, threshold: 3200 },
+    { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 2820, adc2: 1240, threshold: 3200 },
+    { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 2845, adc2: 1260, threshold: 3200 },
+    { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 2810, adc2: 1220, threshold: 3200 },
+    { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 2805, adc2: 1235, threshold: 3200 },
+    { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 2815, adc2: 1240, threshold: 3200 },
   ]);
+
+  // Multi-Sensor & Ollama AI State
+  const [selectedSensorId, setSelectedSensorId] = useState<string>('all');
+  const [ollamaReport, setOllamaReport] = useState<OllamaReport | null>(null);
+  const [reportHistory, setReportHistory] = useState<OllamaReport[]>([]);
+  const [isAnalyzingWithOllama, setIsAnalyzingWithOllama] = useState<boolean>(false);
+  const [isOllamaOnline, setIsOllamaOnline] = useState<boolean>(false);
+
+  // Check Ollama daemon health on mount & periodically
+  useEffect(() => {
+    let mounted = true;
+    const check = async () => {
+      try {
+        const health = await ollamaService.checkHealth();
+        if (mounted) setIsOllamaOnline(health.online);
+      } catch {
+        if (mounted) setIsOllamaOnline(false);
+      }
+    };
+    check();
+    const interval = setInterval(check, 12000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   const isPollingRef = useRef<boolean>(false);
   const consecutiveErrorsRef = useRef<number>(0);
@@ -113,6 +144,63 @@ export const App: React.FC = () => {
 
   const isAlarm = telemetry.alarm;
 
+  // Active Multi-Sensor Nodes (Location 1: Kitchen, Location 2: Living Room)
+  const currentSensors: SensorNode[] =
+    telemetry.sensors && telemetry.sensors.length > 0
+      ? telemetry.sensors
+      : [
+          {
+            id: 's1',
+            name: 'Sensor 1 (Kitchen)',
+            location: 'Kitchen / Stove Area',
+            pin: 34,
+            adc: telemetry.adc,
+            pinVoltage: telemetry.pinVoltage ?? Number(((telemetry.adc / 4095) * 3.3).toFixed(2)),
+            sensorVoltage:
+              telemetry.sensorVoltage ??
+              Number((((telemetry.adc / 4095) * 3.3) / 0.625).toFixed(2)),
+            threshold: telemetry.threshold,
+            alarm: telemetry.adc >= telemetry.threshold,
+            status:
+              telemetry.adc >= telemetry.threshold
+                ? 'critical'
+                : telemetry.adc > telemetry.threshold - 400
+                ? 'warning'
+                : 'normal',
+          },
+          {
+            id: 's2',
+            name: 'Sensor 2 (Living Room)',
+            location: 'Living Room / Cylinder Storage',
+            pin: 35,
+            adc: telemetry.sensor2?.adc ?? Math.max(800, Math.round(telemetry.adc * 0.44)),
+            pinVoltage: telemetry.sensor2?.pinVoltage ?? 1.0,
+            sensorVoltage: telemetry.sensor2?.sensorVoltage ?? 1.6,
+            threshold: telemetry.threshold,
+            alarm: Boolean(telemetry.sensor2?.alarm),
+            status: telemetry.sensor2?.alarm ? 'critical' : 'normal',
+          },
+        ];
+
+  // Run Ollama AI Report Generation
+  const handleRunOllamaAnalysis = async (model?: string) => {
+    setIsAnalyzingWithOllama(true);
+    try {
+      const rep = await ollamaService.generateReport({
+        sensors: currentSensors,
+        history,
+        threshold: telemetry.threshold,
+        model,
+      });
+      setOllamaReport(rep);
+      setReportHistory((prev) => [rep, ...prev.slice(0, 9)]);
+    } catch (err) {
+      console.error('Failed to run Ollama analysis:', err);
+    } finally {
+      setIsAnalyzingWithOllama(false);
+    }
+  };
+
   // Dynamically calculate live min, avg, max based on current reading and session history
   const allSessionAdcs = history.map((h) => h.adc).concat(telemetry.adc);
   const minToday = Math.min(...allSessionAdcs);
@@ -122,27 +210,31 @@ export const App: React.FC = () => {
   );
 
   // Append history
-  const appendHistory = useCallback((point: { adc: number; threshold: number }) => {
-    const now = new Date();
-    const timeLabel = now.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+  const appendHistory = useCallback(
+    (point: { adc: number; adc2?: number; threshold: number }) => {
+      const now = new Date();
+      const timeLabel = now.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
 
-    const newPoint: ReadingHistoryPoint = {
-      id: `${Date.now()}-${Math.random()}`,
-      timestamp: Date.now(),
-      timeLabel,
-      adc: point.adc,
-      threshold: point.threshold,
-    };
+      const newPoint: ReadingHistoryPoint = {
+        id: `${Date.now()}-${Math.random()}`,
+        timestamp: Date.now(),
+        timeLabel,
+        adc: point.adc,
+        adc2: point.adc2,
+        threshold: point.threshold,
+      };
 
-    setHistory((prev) => {
-      const next = [...prev, newPoint];
-      if (next.length > 50) return next.slice(next.length - 50);
-      return next;
-    });
-  }, []);
+      setHistory((prev) => {
+        const next = [...prev, newPoint];
+        if (next.length > 50) return next.slice(next.length - 50);
+        return next;
+      });
+    },
+    []
+  );
 
   // Poll executor
   const performPoll = useCallback(async () => {
@@ -176,7 +268,8 @@ export const App: React.FC = () => {
           setTelemetry(data);
           setConnectionStatus('connected');
           setLastUpdatedAt(new Date());
-          appendHistory({ adc: data.adc, threshold: data.threshold });
+          const adc2 = data.sensors?.[1]?.adc ?? data.sensor2?.adc;
+          appendHistory({ adc: data.adc, adc2, threshold: data.threshold });
         }
       } else if (mode === 'direct_ap') {
         // Physical ESP32 /api
@@ -185,7 +278,8 @@ export const App: React.FC = () => {
         setConnectionStatus('connected');
         consecutiveErrorsRef.current = 0;
         setLastUpdatedAt(new Date());
-        appendHistory({ adc: data.adc, threshold: data.threshold });
+        const adc2 = data.sensors?.[1]?.adc ?? data.sensor2?.adc;
+        appendHistory({ adc: data.adc, adc2, threshold: data.threshold });
       } else {
         // Cloud API
         const data = await fetchCloudCurrent(cloudEndpoint, deviceId, 2500);
@@ -193,7 +287,8 @@ export const App: React.FC = () => {
         setConnectionStatus(data.deviceOnline ? 'connected' : 'connecting');
         consecutiveErrorsRef.current = 0;
         setLastUpdatedAt(new Date());
-        appendHistory({ adc: data.adc, threshold: data.threshold });
+        const adc2 = data.sensors?.[1]?.adc ?? data.sensor2?.adc;
+        appendHistory({ adc: data.adc, adc2, threshold: data.threshold });
       }
     } catch {
       if (mode !== 'simulation') {
@@ -348,7 +443,8 @@ export const App: React.FC = () => {
           setTelemetry(data);
           setConnectionStatus('connected');
           setLastUpdatedAt(new Date());
-          appendHistory({ adc: data.adc, threshold: data.threshold });
+          const s2Adc = data.sensors?.[1]?.adc ?? data.sensor2?.adc;
+          appendHistory({ adc: data.adc, adc2: s2Adc, threshold: data.threshold });
         },
         (connected) => {
           setConnectionStatus(connected ? 'connected' : 'offline');
@@ -447,6 +543,8 @@ export const App: React.FC = () => {
                     setDemoPreset('dynamic');
                   }
                 }}
+                onOpenAIAnalysis={() => setCurrentTab('ai_analysis')}
+                isOllamaOnline={isOllamaOnline}
                 unreadAlertsCount={isAlarm ? 2 : 1}
               />
 
@@ -527,6 +625,15 @@ export const App: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {/* MULTI-LOCATION SENSORS: 2x MQ-2 Sensors (Kitchen vs Living Room) */}
+              <AerisMultiSensorCard
+                sensors={currentSensors}
+                selectedSensorId={selectedSensorId}
+                onSelectSensor={setSelectedSensorId}
+                threshold={telemetry.threshold}
+                onTriggerSpike={() => simulator.triggerGasSpike(8000)}
+              />
 
               {/* ROW 2: Gas Reading Over Time (5 cols) + [Warning Threshold + Hardware Status] (3 cols) + Device Status (4 cols) */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -615,6 +722,20 @@ export const App: React.FC = () => {
               onTriggerGasSpike={handleTriggerGasSpike}
               onRestoreSafe={handleRestoreSafe}
               onUpdateThreshold={handleUpdateThreshold}
+            />
+          )}
+
+          {/* TAB: OLLAMA AI INTELLIGENCE & SAFETY REPORT */}
+          {currentTab === 'ai_analysis' && (
+            <AerisAIAnalysisView
+              sensors={currentSensors}
+              history={history}
+              threshold={telemetry.threshold}
+              latestReport={ollamaReport}
+              reportHistory={reportHistory}
+              isAnalyzing={isAnalyzingWithOllama}
+              onRunAnalysis={handleRunOllamaAnalysis}
+              onTriggerSpike={() => simulator.triggerGasSpike(8000)}
             />
           )}
 

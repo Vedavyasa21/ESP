@@ -20,6 +20,24 @@ export interface BoardProfile {
 }
 
 /**
+ * Individual Sensor Node in Multi-Sensor Setup (e.g., MQ-2 in Kitchen vs Living Room)
+ */
+export interface SensorNode {
+  id: string; // 's1' | 's2'
+  name: string; // 'Sensor 1 (Kitchen)'
+  location: string; // 'Kitchen Area'
+  pin: number; // e.g. 34, 35, 32
+  adc: number;
+  adcVoltage_mV?: number;
+  pinVoltage?: number;
+  sensorVoltage?: number;
+  threshold: number;
+  thresholdLow?: number;
+  alarm: boolean;
+  status: 'normal' | 'warning' | 'critical' | 'warming_up';
+}
+
+/**
  * Telemetry payload from MCU (ESP32 / STM32) or Cloud Backend
  */
 export interface ESPTelemetry {
@@ -34,6 +52,12 @@ export interface ESPTelemetry {
   sensorVoltage?: number;
   thresholdLow?: number;
   
+  // Multi-Sensor & Multi-Location Extension
+  sensors?: SensorNode[];
+  activeSensorId?: string; // 'all' | 's1' | 's2'
+  sensor1?: Partial<SensorNode>;
+  sensor2?: Partial<SensorNode>;
+
   // Cloud & Extension Fields
   deviceId?: string;
   uptime?: number;
@@ -74,7 +98,37 @@ export interface ReadingHistoryPoint {
   timestamp: number;
   timeLabel: string;
   adc: number;
+  adc2?: number;
   threshold: number;
+}
+
+export interface OllamaLocationAssessment {
+  location: string;
+  sensorId: string;
+  adc: number;
+  risk: 'SAFE' | 'ELEVATED' | 'HAZARDOUS' | 'CRITICAL';
+  observation: string;
+}
+
+export interface OllamaReport {
+  id: string;
+  timestamp: string;
+  model: string;
+  trend: 'stable' | 'increasing' | 'decreasing' | 'fluctuating' | 'unknown';
+  riskLevel: 'SAFE' | 'ELEVATED' | 'HAZARDOUS' | 'CRITICAL';
+  summary: string;
+  explanation: string;
+  locations: OllamaLocationAssessment[];
+  precautions: string[];
+  rawResponse: string;
+  isMock?: boolean;
+}
+
+export interface OllamaConfig {
+  baseUrl: string; // e.g. 'http://localhost:11434'
+  model: string;   // default 'qwen2.5:7b'
+  autoAnalyze: boolean;
+  intervalSeconds: number; // default 15
 }
 
 export interface AlarmEvent {

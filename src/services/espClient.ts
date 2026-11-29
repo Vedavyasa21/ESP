@@ -1,5 +1,5 @@
 import { BOARD_PROFILES } from '../constants';
-import { BoardType, ESPTelemetry, InferredHardwareState } from '../types';
+import { BoardType, ESPTelemetry, InferredHardwareState, SensorNode } from '../types';
 
 /**
  * Fetch telemetry from ESP32 /api endpoint.
@@ -147,6 +147,8 @@ export function deriveHardwareStates(
 class SimulationEngine {
   private baseline = 2815;
   private currentAdc = 2815;
+  private baseline2 = 1240;
+  private currentAdc2 = 1240;
   private threshold = 3200;
   private isWarmingUp = false;
   private spikeActiveUntil = 0;
@@ -164,29 +166,76 @@ class SimulationEngine {
     const isSpike = now < this.spikeActiveUntil;
 
     if (isSpike) {
-      // Simulate elevated gas detection (3400 - 3700)
+      // Simulate elevated gas detection (3400 - 3700) on Sensor 1 (Kitchen)
       const target = 3550 + Math.sin(now / 500) * 140;
       this.currentAdc = Math.round(this.currentAdc * 0.7 + target * 0.3);
+      // Moderate diffusion to Sensor 2 (Living Room)
+      const target2 = 2100 + Math.cos(now / 600) * 90;
+      this.currentAdc2 = Math.round(this.currentAdc2 * 0.8 + target2 * 0.2);
     } else {
       // Return to normal baseline with subtle sensor jitter (+- 15)
-      const jitter = (Math.random() - 0.5) * 28;
-      const target = this.baseline + jitter;
-      this.currentAdc = Math.round(this.currentAdc * 0.85 + target * 0.15);
+      const jitter1 = (Math.random() - 0.5) * 28;
+      const target1 = this.baseline + jitter1;
+      this.currentAdc = Math.round(this.currentAdc * 0.85 + target1 * 0.15);
+
+      const jitter2 = (Math.random() - 0.5) * 20;
+      const target2 = this.baseline2 + jitter2;
+      this.currentAdc2 = Math.round(this.currentAdc2 * 0.85 + target2 * 0.15);
     }
 
-    const finalAdc = Math.max(0, Math.min(4095, this.currentAdc));
-    const alarm = !this.isWarmingUp && finalAdc >= this.threshold;
-    const pinVoltage = Number(((finalAdc / 4095.0) * 3.3).toFixed(2));
-    const sensorVoltage = Number((pinVoltage / 0.625).toFixed(2));
+    const finalAdc1 = Math.max(0, Math.min(4095, this.currentAdc));
+    const finalAdc2 = Math.max(0, Math.min(4095, this.currentAdc2));
+    const alarm1 = !this.isWarmingUp && finalAdc1 >= this.threshold;
+    const alarm2 = !this.isWarmingUp && finalAdc2 >= this.threshold;
+    const alarm = alarm1 || alarm2;
 
-    return {
-      adc: finalAdc,
+    const pinVoltage1 = Number(((finalAdc1 / 4095.0) * 3.3).toFixed(2));
+    const sensorVoltage1 = Number((pinVoltage1 / 0.625).toFixed(2));
+
+    const pinVoltage2 = Number(((finalAdc2 / 4095.0) * 3.3).toFixed(2));
+    const sensorVoltage2 = Number((pinVoltage2 / 0.625).toFixed(2));
+
+    const sensor1: SensorNode = {
+      id: 's1',
+      name: 'Sensor 1 (Kitchen)',
+      location: 'Kitchen / Stove Area',
+      pin: 34,
+      adc: finalAdc1,
+      adcVoltage_mV: Math.round(pinVoltage1 * 1000),
+      pinVoltage: pinVoltage1,
+      sensorVoltage: sensorVoltage1,
       threshold: this.threshold,
       thresholdLow: 3000,
-      pinVoltage,
-      sensorVoltage,
+      alarm: alarm1,
+      status: alarm1 ? 'critical' : finalAdc1 > this.threshold - 400 ? 'warning' : 'normal',
+    };
+
+    const sensor2: SensorNode = {
+      id: 's2',
+      name: 'Sensor 2 (Living Room)',
+      location: 'Living Room / Cylinder Storage',
+      pin: 35,
+      adc: finalAdc2,
+      adcVoltage_mV: Math.round(pinVoltage2 * 1000),
+      pinVoltage: pinVoltage2,
+      sensorVoltage: sensorVoltage2,
+      threshold: this.threshold,
+      thresholdLow: 3000,
+      alarm: alarm2,
+      status: alarm2 ? 'critical' : finalAdc2 > this.threshold - 400 ? 'warning' : 'normal',
+    };
+
+    return {
+      adc: Math.max(finalAdc1, finalAdc2),
+      threshold: this.threshold,
+      thresholdLow: 3000,
+      pinVoltage: pinVoltage1,
+      sensorVoltage: sensorVoltage1,
       alarm,
       ready: !this.isWarmingUp,
+      sensors: [sensor1, sensor2],
+      sensor1,
+      sensor2,
     };
   }
 }

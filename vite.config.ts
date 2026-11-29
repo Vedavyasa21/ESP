@@ -108,6 +108,11 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/esp-proxy/, ''),
       },
+      '/ollama-proxy': {
+        target: 'http://localhost:11434',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/ollama-proxy/, ''),
+      },
     },
   },
 });

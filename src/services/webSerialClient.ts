@@ -1,4 +1,4 @@
-import { BoardType, ESPTelemetry } from '../types';
+import { BoardType, ESPTelemetry, SensorNode } from '../types';
 
 export interface SerialPortMetadata {
   usbVendorId?: number;
@@ -161,10 +161,168 @@ export class WebSerialClient {
     if (!line) return null;
     const clean = line.trim();
 
-    // Pattern 1: JSON Payload: {"adc": 516, ...} or {"val": 516, ...}
+    // Pattern 0: CSV telemetry from PlatformIO (MQ2_DATA,...)
+    // Supports:
+    // Single: MQ2_DATA,<raw1>,<adcMv1>,<volt1>
+    // Dual:   MQ2_DATA,<raw1>,<adcMv1>,<volt1>,<raw2>,<adcMv2>,<volt2>
+    if (clean.startsWith('MQ2_DATA,') || clean.includes('MQ2_DATA,')) {
+      try {
+        const markerIdx = clean.indexOf('MQ2_DATA,');
+        const csvPart = clean.substring(markerIdx);
+        const parts = csvPart.split(',').map((p) => p.trim());
+
+        if (parts.length >= 7) {
+          // Dual Sensor Payload
+          const raw1 = parseInt(parts[1], 10);
+          const adcMv1 = parseInt(parts[2], 10);
+          const volt1 = parseFloat(parts[3]);
+
+          const raw2 = parseInt(parts[4], 10);
+          const adcMv2 = parseInt(parts[5], 10);
+          const volt2 = parseFloat(parts[6]);
+
+          if (!isNaN(raw1) && !isNaN(raw2)) {
+            const isAlarm1 = raw1 >= threshold;
+            const isAlarm2 = raw2 >= threshold;
+            const isAlarm = isAlarm1 || isAlarm2;
+
+            const sensor1: SensorNode = {
+              id: 's1',
+              name: 'Sensor 1 (Kitchen)',
+              location: 'Kitchen / Cooking Area',
+              pin: 34,
+              adc: raw1,
+              adcVoltage_mV: adcMv1,
+              pinVoltage: Number((adcMv1 / 1000).toFixed(2)),
+              sensorVoltage: volt1,
+              threshold,
+              thresholdLow: Math.max(100, threshold - 150),
+              alarm: isAlarm1,
+              status: isAlarm1 ? 'critical' : raw1 > threshold - 400 ? 'warning' : 'normal',
+            };
+
+            const sensor2: SensorNode = {
+              id: 's2',
+              name: 'Sensor 2 (Living Room)',
+              location: 'Living Room / Cylinder Storage',
+              pin: 35,
+              adc: raw2,
+              adcVoltage_mV: adcMv2,
+              pinVoltage: Number((adcMv2 / 1000).toFixed(2)),
+              sensorVoltage: volt2,
+              threshold,
+              thresholdLow: Math.max(100, threshold - 150),
+              alarm: isAlarm2,
+              status: isAlarm2 ? 'critical' : raw2 > threshold - 400 ? 'warning' : 'normal',
+            };
+
+            return {
+              adc: Math.max(raw1, raw2),
+              threshold,
+              thresholdLow: Math.max(100, threshold - 150),
+              alarm: isAlarm,
+              ready: true,
+              board: 'esp32',
+              pinVoltage: sensor1.pinVoltage,
+              sensorVoltage: sensor1.sensorVoltage,
+              sensors: [sensor1, sensor2],
+              sensor1,
+              sensor2,
+              green_led: !isAlarm,
+              red_led: isAlarm,
+              buzzer: isAlarm,
+            };
+          }
+        } else if (parts.length >= 4) {
+          // Single Sensor Payload
+          const raw1 = parseInt(parts[1], 10);
+          const adcMv1 = parseInt(parts[2], 10);
+          const volt1 = parseFloat(parts[3]);
+
+          if (!isNaN(raw1) && raw1 >= 0 && raw1 <= 4095) {
+            const isAlarm = raw1 >= threshold;
+            const sensor1: SensorNode = {
+              id: 's1',
+              name: 'Sensor 1 (Primary)',
+              location: 'Main Detection Zone',
+              pin: 34,
+              adc: raw1,
+              adcVoltage_mV: adcMv1,
+              pinVoltage: Number((adcMv1 / 1000).toFixed(2)),
+              sensorVoltage: volt1,
+              threshold,
+              thresholdLow: Math.max(100, threshold - 150),
+              alarm: isAlarm,
+              status: isAlarm ? 'critical' : raw1 > threshold - 400 ? 'warning' : 'normal',
+            };
+
+            return {
+              adc: raw1,
+              threshold,
+              thresholdLow: Math.max(100, threshold - 150),
+              alarm: isAlarm,
+              ready: true,
+              board: 'esp32',
+              pinVoltage: sensor1.pinVoltage,
+              sensorVoltage: sensor1.sensorVoltage,
+              sensors: [sensor1],
+              sensor1,
+              green_led: !isAlarm,
+              red_led: isAlarm,
+              buzzer: isAlarm,
+            };
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to parse MQ2_DATA line:', err);
+      }
+    }
+
+    // Pattern 1: JSON Payload: {"adc": 516, ...} or {"sensors": [...]}
     if (clean.startsWith('{') && clean.endsWith('}')) {
       try {
         const json = JSON.parse(clean);
+
+        // Check if multi-sensor array is present
+        if (Array.isArray(json.sensors) && json.sensors.length > 0) {
+          const sensors: SensorNode[] = json.sensors.map((s: any, idx: number) => {
+            const sAdc = typeof s.adc === 'number' ? Math.round(s.adc) : 0;
+            const sThreshold = typeof s.threshold === 'number' ? s.threshold : threshold;
+            const sAlarm = typeof s.alarm === 'boolean' ? s.alarm : sAdc >= sThreshold;
+            return {
+              id: s.id || `s${idx + 1}`,
+              name: s.name || `Sensor ${idx + 1}`,
+              location: s.location || (idx === 0 ? 'Kitchen Area' : 'Living Room'),
+              pin: s.pin || (idx === 0 ? 34 : 35),
+              adc: sAdc,
+              adcVoltage_mV: s.adcVoltage_mV,
+              pinVoltage: s.pinVoltage ?? Number(((sAdc / 4095) * 3.3).toFixed(2)),
+              sensorVoltage: s.sensorVoltage,
+              threshold: sThreshold,
+              thresholdLow: s.thresholdLow || Math.max(100, sThreshold - 150),
+              alarm: sAlarm,
+              status: sAlarm ? 'critical' : sAdc > sThreshold - 400 ? 'warning' : 'normal',
+            };
+          });
+
+          const primaryAdc = Math.max(...sensors.map((s) => s.adc));
+          const isAlarm = sensors.some((s) => s.alarm);
+          return {
+            adc: primaryAdc,
+            threshold,
+            thresholdLow: Math.max(100, threshold - 150),
+            alarm: isAlarm,
+            ready: json.ready !== false,
+            board: json.board || 'esp32',
+            sensors,
+            sensor1: sensors[0],
+            sensor2: sensors[1],
+            green_led: json.green_led ?? !isAlarm,
+            red_led: json.red_led ?? isAlarm,
+            buzzer: json.buzzer ?? isAlarm,
+          };
+        }
+
         const rawAdc =
           typeof json.adc === 'number'
             ? json.adc
@@ -177,6 +335,37 @@ export class WebSerialClient {
           const isAlarm = typeof json.alarm === 'boolean' ? json.alarm : adc >= effectiveThreshold;
           const board: BoardType | undefined =
             json.board === 'stm32c031c6' || json.board === 'esp32' ? json.board : undefined;
+
+          // Check if adc2 is provided
+          let sensors: SensorNode[] | undefined;
+          let sensor2: Partial<SensorNode> | undefined;
+          if (typeof json.adc2 === 'number') {
+            const adc2 = Math.round(json.adc2);
+            sensor2 = {
+              id: 's2',
+              name: 'Sensor 2 (Living Room)',
+              location: 'Living Room / Cylinder Storage',
+              pin: 35,
+              adc: adc2,
+              threshold: effectiveThreshold,
+              alarm: adc2 >= effectiveThreshold,
+              status: adc2 >= effectiveThreshold ? 'critical' : adc2 > effectiveThreshold - 400 ? 'warning' : 'normal',
+            };
+            sensors = [
+              {
+                id: 's1',
+                name: 'Sensor 1 (Kitchen)',
+                location: 'Kitchen / Cooking Area',
+                pin: 34,
+                adc,
+                threshold: effectiveThreshold,
+                alarm: isAlarm,
+                status: isAlarm ? 'critical' : adc > effectiveThreshold - 400 ? 'warning' : 'normal',
+              },
+              sensor2 as SensorNode,
+            ];
+          }
+
           return {
             adc,
             threshold: effectiveThreshold,
@@ -186,6 +375,9 @@ export class WebSerialClient {
             board,
             pinVoltage: json.pinVoltage,
             sensorVoltage: json.sensorVoltage,
+            sensors,
+            sensor1: sensors ? sensors[0] : undefined,
+            sensor2,
             green_led: json.green_led ?? !isAlarm,
             red_led: json.red_led ?? isAlarm,
             buzzer: json.buzzer ?? isAlarm,
@@ -196,7 +388,64 @@ export class WebSerialClient {
       }
     }
 
-    // Pattern 2: Universal regex matching ANY serial format:
+    // Pattern 2: Dual Sensor Text (e.g., "S1: 2815 | S2: 1240" or "Sensor 1: 2815, Sensor 2: 1240")
+    const dualMatch = clean.match(/(?:s1|sensor\s*1)[:\s=]+(\d+).*?(?:s2|sensor\s*2)[:\s=]+(\d+)/i);
+    if (dualMatch) {
+      const adc1 = parseInt(dualMatch[1], 10);
+      const adc2 = parseInt(dualMatch[2], 10);
+      if (!isNaN(adc1) && !isNaN(adc2)) {
+        const isAlarm1 = adc1 >= threshold;
+        const isAlarm2 = adc2 >= threshold;
+        const isAlarm = isAlarm1 || isAlarm2;
+        const pinVoltage1 = Number(((adc1 / 4095) * 3.3).toFixed(2));
+        const pinVoltage2 = Number(((adc2 / 4095) * 3.3).toFixed(2));
+
+        const sensor1: SensorNode = {
+          id: 's1',
+          name: 'Sensor 1 (Kitchen)',
+          location: 'Kitchen / Cooking Area',
+          pin: 34,
+          adc: adc1,
+          pinVoltage: pinVoltage1,
+          sensorVoltage: Number((pinVoltage1 / 0.625).toFixed(2)),
+          threshold,
+          alarm: isAlarm1,
+          status: isAlarm1 ? 'critical' : adc1 > threshold - 400 ? 'warning' : 'normal',
+        };
+
+        const sensor2: SensorNode = {
+          id: 's2',
+          name: 'Sensor 2 (Living Room)',
+          location: 'Living Room / Cylinder Storage',
+          pin: 35,
+          adc: adc2,
+          pinVoltage: pinVoltage2,
+          sensorVoltage: Number((pinVoltage2 / 0.625).toFixed(2)),
+          threshold,
+          alarm: isAlarm2,
+          status: isAlarm2 ? 'critical' : adc2 > threshold - 400 ? 'warning' : 'normal',
+        };
+
+        return {
+          adc: Math.max(adc1, adc2),
+          threshold,
+          thresholdLow: Math.max(100, threshold - 150),
+          alarm: isAlarm,
+          ready: true,
+          board: 'esp32',
+          pinVoltage: pinVoltage1,
+          sensorVoltage: sensor1.sensorVoltage,
+          sensors: [sensor1, sensor2],
+          sensor1,
+          sensor2,
+          green_led: !isAlarm,
+          red_led: isAlarm,
+          buzzer: isAlarm,
+        };
+      }
+    }
+
+    // Pattern 3: Universal regex matching ANY single-sensor serial format:
     // "Gas ADC Value: 516 | Pin Volts: 0.41V | Sensor Volts: 0.66V"
     // "Gas ADC: 516 (0.42V) | Flame: Safe | Status: Normal"
     // "Gas Value: 516", "ADC: 516", "MQ-2 ADC: 516", "[READING] val: 516"
@@ -245,7 +494,7 @@ export class WebSerialClient {
       }
     }
 
-    // Pattern 3: Simple raw integer on a single line: "516"
+    // Pattern 4: Simple raw integer on a single line: "516"
     if (/^\d{1,4}$/.test(clean)) {
       const adc = parseInt(clean, 10);
       if (adc >= 0 && adc <= 4095) {

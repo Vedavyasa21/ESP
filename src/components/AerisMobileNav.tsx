@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Home, Activity, History, Settings, Menu, X, Leaf, Volume2, VolumeX } from 'lucide-react';
+import { Home, Activity, History, Settings, Menu, X, Leaf, Volume2, VolumeX, Bot } from 'lucide-react';
 
 interface AerisMobileNavProps {
   currentTab: string;
@@ -72,6 +72,7 @@ export const AerisMobileTopBar: React.FC<{
               {[
                 { id: 'dashboard', label: 'Dashboard', icon: Home },
                 { id: 'live', label: 'Live Data', icon: Activity },
+                { id: 'ai_analysis', label: 'AI Intelligence', icon: Bot },
                 { id: 'history', label: 'History & Logs', icon: History },
                 { id: 'settings', label: 'Settings', icon: Settings },
               ].map((item) => {

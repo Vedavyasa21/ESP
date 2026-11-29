@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, Volume2, VolumeX, Usb, Wifi } from 'lucide-react';
+import { Bell, Volume2, VolumeX, Usb, Wifi, Bot } from 'lucide-react';
 import { BoardType, ConnectionStatus, ConnectionMode } from '../types';
 import { BOARD_PROFILES } from '../constants';
 
@@ -17,6 +17,8 @@ interface AerisHeaderBarProps {
   onConnectUsb?: () => void;
   onSelectMode?: (mode: ConnectionMode) => void;
   unreadAlertsCount?: number;
+  onOpenAIAnalysis?: () => void;
+  isOllamaOnline?: boolean;
 }
 
 export const AerisHeaderBar: React.FC<AerisHeaderBarProps> = ({
@@ -33,6 +35,8 @@ export const AerisHeaderBar: React.FC<AerisHeaderBarProps> = ({
   onConnectUsb,
   onSelectMode,
   unreadAlertsCount = 1,
+  onOpenAIAnalysis,
+  isOllamaOnline = false,
 }) => {
   const [timeStr, setTimeStr] = useState<string>('');
   const [dateStr, setDateStr] = useState<string>('');
@@ -159,6 +163,23 @@ export const AerisHeaderBar: React.FC<AerisHeaderBarProps> = ({
             <span>
               {mode === 'usb_serial' ? 'USB Live' : 'USB Serial'}
             </span>
+          </button>
+        )}
+
+        {/* Ollama AI Intelligence Pill */}
+        {onOpenAIAnalysis && (
+          <button
+            onClick={onOpenAIAnalysis}
+            title={isOllamaOnline ? 'Ollama AI (qwen2.5:7b) Online - Click to open AI Safety Intelligence' : 'Ollama AI - Click to open AI Safety Intelligence'}
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl border bg-white border-aeris-border text-xs font-bold text-[#1A1D20] hover:bg-[#FAF7F2] transition-all cursor-pointer shadow-2xs"
+          >
+            <Bot className="w-3.5 h-3.5 text-[#9E4A3B]" />
+            <span className="hidden md:inline">Ollama AI</span>
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                isOllamaOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
+              }`}
+            />
           </button>
         )}
 
