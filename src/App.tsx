@@ -85,11 +85,11 @@ export const App: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  // Telemetry State (calibrated to 3200 trip / 3000 clear for MQ-2 baseline ~2815)
+  // Telemetry State (calibrated to 1800 trip / 1600 clear for MQ-2 baseline ~600-800)
   const [telemetry, setTelemetry] = useState<ESPTelemetry>({
-    adc: 2815,
-    threshold: 3200,
-    thresholdLow: 3000,
+    adc: 780,
+    threshold: 1800,
+    thresholdLow: 1600,
     alarm: false,
     ready: true,
   });
@@ -97,14 +97,17 @@ export const App: React.FC = () => {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(new Date());
   const [lastSerialLine, setLastSerialLine] = useState<string>('');
   const [history, setHistory] = useState<ReadingHistoryPoint[]>([
-    { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 2740, adc2: 1180, threshold: 3200 },
-    { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 2790, adc2: 1210, threshold: 3200 },
-    { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 2820, adc2: 1240, threshold: 3200 },
-    { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 2845, adc2: 1260, threshold: 3200 },
-    { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 2810, adc2: 1220, threshold: 3200 },
-    { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 2805, adc2: 1235, threshold: 3200 },
-    { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 2815, adc2: 1240, threshold: 3200 },
+    { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 740, adc2: 760, threshold: 1800 },
+    { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 770, adc2: 785, threshold: 1800 },
+    { id: '3', timestamp: Date.now() - 1200000, timeLabel: '10:10', adc: 790, adc2: 780, threshold: 1800 },
+    { id: '4', timestamp: Date.now() - 900000, timeLabel: '10:15', adc: 785, adc2: 795, threshold: 1800 },
+    { id: '5', timestamp: Date.now() - 600000, timeLabel: '10:20', adc: 765, adc2: 770, threshold: 1800 },
+    { id: '6', timestamp: Date.now() - 300000, timeLabel: '10:25', adc: 780, adc2: 785, threshold: 1800 },
+    { id: '7', timestamp: Date.now(), timeLabel: '10:30', adc: 780, adc2: 775, threshold: 1800 },
   ]);
+
+  // Track if real live hardware data has arrived to clear placeholder demo points
+  const hasLiveTelemetryRef = useRef<boolean>(false);
 
   // Multi-Sensor & Ollama AI State
   const [selectedSensorId, setSelectedSensorId] = useState<string>('all');
@@ -202,7 +205,11 @@ export const App: React.FC = () => {
   };
 
   // Dynamically calculate live min, avg, max based on current reading and session history
-  const allSessionAdcs = history.map((h) => h.adc).concat(telemetry.adc);
+  const validAdcs = history
+    .map((h) => h.adc)
+    .filter((v) => v > 50)
+    .concat(telemetry.adc > 50 ? [telemetry.adc] : []);
+  const allSessionAdcs = validAdcs.length > 0 ? validAdcs : [telemetry.adc];
   const minToday = Math.min(...allSessionAdcs);
   const maxToday = Math.max(...allSessionAdcs);
   const avgToday = Math.round(
@@ -436,6 +443,11 @@ export const App: React.FC = () => {
     try {
       const portMeta = await webSerialClient.connect(
         (data) => {
+          if (!hasLiveTelemetryRef.current) {
+            hasLiveTelemetryRef.current = true;
+            // Clear placeholder demo points so session statistics reflect purely real hardware data
+            setHistory([]);
+          }
           if (data.board) {
             setBoardType((prev) => (prev !== data.board ? data.board! : prev));
           }
@@ -656,7 +668,10 @@ export const App: React.FC = () => {
                   <AerisHardwareStatusCard
                     hardwareState={hardwareState}
                     isOnline={connectionStatus === 'connected'}
-                    onTestBuzzer={() => alertService.playBeep()}
+                    onTestBuzzer={() => {
+                      alertService.playBeep();
+                      webSerialClient.testBuzzer();
+                    }}
                     onTestRedLed={() => {}}
                     onTestGreenLed={() => {}}
                   />

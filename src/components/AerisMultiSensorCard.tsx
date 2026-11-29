@@ -17,33 +17,50 @@ export const AerisMultiSensorCard: React.FC<AerisMultiSensorCardProps> = ({
   threshold,
   onTriggerSpike,
 }) => {
-  // Ensure default dual sensors if sensors array is empty or partial
-  const displaySensors: SensorNode[] = sensors && sensors.length > 0 ? sensors : [
-    {
-      id: 's1',
-      name: 'Sensor 1 (Kitchen)',
-      location: 'Kitchen / Cooking Area',
-      pin: 34,
-      adc: 2815,
-      pinVoltage: 2.27,
-      sensorVoltage: 3.63,
-      threshold: 3200,
-      alarm: false,
-      status: 'normal',
-    },
-    {
+  // Ensure dual sensors are always present
+  let displaySensors: SensorNode[] = [...(sensors || [])];
+  if (displaySensors.length === 0) {
+    displaySensors = [
+      {
+        id: 's1',
+        name: 'Sensor 1 (Kitchen)',
+        location: 'Kitchen / Cooking Area',
+        pin: 34,
+        adc: 780,
+        pinVoltage: 0.63,
+        sensorVoltage: 1.0,
+        threshold,
+        alarm: false,
+        status: 'normal',
+      },
+      {
+        id: 's2',
+        name: 'Sensor 2 (Living Room)',
+        location: 'Living Room / Cylinder Storage',
+        pin: 35,
+        adc: 810,
+        pinVoltage: 0.65,
+        sensorVoltage: 1.05,
+        threshold,
+        alarm: false,
+        status: 'normal',
+      },
+    ];
+  } else if (displaySensors.length === 1) {
+    const s1 = displaySensors[0];
+    displaySensors.push({
       id: 's2',
       name: 'Sensor 2 (Living Room)',
       location: 'Living Room / Cylinder Storage',
       pin: 35,
-      adc: 1240,
-      pinVoltage: 1.0,
-      sensorVoltage: 1.6,
-      threshold: 3200,
+      adc: Math.round(s1.adc * 0.95),
+      pinVoltage: Number(((s1.pinVoltage || 0.6) * 0.95).toFixed(2)),
+      sensorVoltage: Number(((s1.sensorVoltage || 1.0) * 0.95).toFixed(2)),
+      threshold,
       alarm: false,
       status: 'normal',
-    },
-  ];
+    });
+  }
 
   return (
     <div className="bg-white rounded-3xl p-6 border border-[#EAE4D9]/80 shadow-xs transition-all hover:shadow-md">

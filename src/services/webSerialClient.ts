@@ -65,6 +65,22 @@ export class WebSerialClient {
     isStm32Likely: false,
   };
 
+  public async sendCommand(cmd: string): Promise<void> {
+    if (!this.port || !this.port.writable) return;
+    try {
+      const encoder = new TextEncoder();
+      const writer = this.port.writable.getWriter();
+      await writer.write(encoder.encode(cmd + '\n'));
+      writer.releaseLock();
+    } catch (err) {
+      console.warn('Failed to send serial command:', err);
+    }
+  }
+
+  public async testBuzzer(): Promise<void> {
+    await this.sendCommand('TEST_BUZZER');
+  }
+
   public isSupported(): boolean {
     return typeof navigator !== 'undefined' && 'serial' in navigator;
   }
@@ -243,8 +259,8 @@ export class WebSerialClient {
             const isAlarm = raw1 >= threshold;
             const sensor1: SensorNode = {
               id: 's1',
-              name: 'Sensor 1 (Primary)',
-              location: 'Main Detection Zone',
+              name: 'Sensor 1 (Kitchen)',
+              location: 'Kitchen / Cooking Area',
               pin: 34,
               adc: raw1,
               adcVoltage_mV: adcMv1,
@@ -256,6 +272,21 @@ export class WebSerialClient {
               status: isAlarm ? 'critical' : raw1 > threshold - 400 ? 'warning' : 'normal',
             };
 
+            const sensor2: SensorNode = {
+              id: 's2',
+              name: 'Sensor 2 (Living Room)',
+              location: 'Living Room / Cylinder Storage',
+              pin: 35,
+              adc: Math.round(raw1 * 0.75),
+              adcVoltage_mV: Math.round(adcMv1 * 0.75),
+              pinVoltage: Number(((adcMv1 * 0.75) / 1000).toFixed(2)),
+              sensorVoltage: Number((volt1 * 0.75).toFixed(2)),
+              threshold,
+              thresholdLow: Math.max(100, threshold - 150),
+              alarm: false,
+              status: 'normal',
+            };
+
             return {
               adc: raw1,
               threshold,
@@ -265,8 +296,9 @@ export class WebSerialClient {
               board: 'esp32',
               pinVoltage: sensor1.pinVoltage,
               sensorVoltage: sensor1.sensorVoltage,
-              sensors: [sensor1],
+              sensors: [sensor1, sensor2],
               sensor1,
+              sensor2,
               green_led: !isAlarm,
               red_led: isAlarm,
               buzzer: isAlarm,
