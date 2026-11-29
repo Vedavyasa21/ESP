@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, Volume2, VolumeX, Usb, Wifi, Bot } from 'lucide-react';
+import { Bell, Volume2, VolumeX, Usb, Wifi, Bot, Bluetooth } from 'lucide-react';
 import { BoardType, ConnectionStatus, ConnectionMode } from '../types';
 import { BOARD_PROFILES } from '../constants';
 
@@ -15,6 +15,8 @@ interface AerisHeaderBarProps {
   onOpenConnectionModal?: () => void;
   onOpenNotifications?: () => void;
   onConnectUsb?: () => void;
+  onConnectBluetooth?: () => void;
+  bluetoothDeviceName?: string;
   onSelectMode?: (mode: ConnectionMode) => void;
   unreadAlertsCount?: number;
   onOpenAIAnalysis?: () => void;
@@ -33,6 +35,8 @@ export const AerisHeaderBar: React.FC<AerisHeaderBarProps> = ({
   onOpenConnectionModal,
   onOpenNotifications,
   onConnectUsb,
+  onConnectBluetooth,
+  bluetoothDeviceName,
   onSelectMode,
   unreadAlertsCount = 1,
   onOpenAIAnalysis,
@@ -161,8 +165,39 @@ export const AerisHeaderBar: React.FC<AerisHeaderBarProps> = ({
           >
             <Usb className="w-3.5 h-3.5 stroke-[2]" />
             <span>
-              {mode === 'usb_serial' ? 'USB Live' : 'USB Serial'}
+              {mode === 'usb_serial' ? 'USB Live' : 'USB'}
             </span>
+          </button>
+        )}
+
+        {/* Web Bluetooth BLE Quick Action (for ESP32) */}
+        {profile.hasBluetooth && onConnectBluetooth && (
+          <button
+            onClick={() => {
+              if (mode !== 'bluetooth') {
+                onConnectBluetooth();
+              } else {
+                onOpenConnectionModal?.();
+              }
+            }}
+            title={
+              mode === 'bluetooth'
+                ? `Wireless BLE Active (${bluetoothDeviceName || 'ESP32-AERIS-GAS'})`
+                : 'Stream wirelessly via Web Bluetooth (No USB cable needed)'
+            }
+            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer shadow-2xs ${
+              mode === 'bluetooth'
+                ? 'bg-[#EFF5F1] text-[#4E8168] border-[#DFECE3]'
+                : 'bg-white text-aeris-textSecondary border-aeris-border hover:text-[#1A1D20]'
+            }`}
+          >
+            <Bluetooth className="w-3.5 h-3.5 stroke-[2] text-blue-500" />
+            <span>
+              {mode === 'bluetooth' ? 'BLE Live' : 'Bluetooth'}
+            </span>
+            {mode === 'bluetooth' && (
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse shrink-0" />
+            )}
           </button>
         )}
 

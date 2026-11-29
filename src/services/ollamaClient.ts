@@ -1,4 +1,10 @@
-import { OllamaReport, OllamaLocationAssessment, SensorNode, ReadingHistoryPoint } from '../types';
+import {
+  OllamaReport,
+  OllamaLocationAssessment,
+  SensorNode,
+  ReadingHistoryPoint,
+  OllamaSOPItem,
+} from '../types';
 
 export interface OllamaHealthStatus {
   online: boolean;
@@ -15,6 +21,7 @@ export interface OllamaGenerateRequest {
   history: ReadingHistoryPoint[];
   threshold: number;
   customPromptNote?: string;
+  ventilationStatus?: string;
 }
 
 class OllamaService {
@@ -35,9 +42,7 @@ class OllamaService {
     if (this.activeWorkingUrl) {
       urlsToTry.push(this.activeWorkingUrl);
     }
-    // Browser might allow direct fetch if Ollama has OLLAMA_ORIGINS="*"
     urlsToTry.push(this.defaultBaseUrl);
-    // Vite proxy handles CORS automatically when running in dev
     urlsToTry.push(this.proxyBaseUrl);
 
     for (const url of Array.from(new Set(urlsToTry))) {
@@ -54,7 +59,7 @@ class OllamaService {
           return url;
         }
       } catch {
-        // try next
+        // try next candidate
       }
     }
 
@@ -124,7 +129,7 @@ class OllamaService {
     const s1 = request.sensors.find((s) => s.id === 's1') || request.sensors[0];
     const s2 = request.sensors.find((s) => s.id === 's2') || request.sensors[1];
 
-    // Format historical trend points
+    // Compute telemetry rate of change and differential metrics
     const recentHistory = request.history.slice(-15).map((h) => ({
       time: h.timeLabel,
       s1_adc: h.adc,
@@ -132,40 +137,71 @@ class OllamaService {
       threshold: h.threshold,
     }));
 
-    const prompt = `You are an expert industrial chemical and gas safety assistant analyzing real-time readings from an experimental dual MQ-2 gas sensor array deployed in a multi-room facility.
+    const s1Adc = s1?.adc || 0;
+    const s2Adc = s2?.adc || 0;
+    const peakAdc = Math.max(s1Adc, s2Adc);
+    const adcDelta = Math.abs(s1Adc - s2Adc);
 
-SENSOR 1 (Primary Location: ${s1?.location || 'Kitchen / Cooking Area'}):
-- Pin: GPIO ${s1?.pin || 34}
-- Current ADC: ${s1?.adc ?? 'N/A'} (0-4095 scale)
-- Estimated Voltage: ${s1?.sensorVoltage ? s1.sensorVoltage + 'V' : (s1?.pinVoltage ? s1.pinVoltage + 'V' : 'N/A')}
-- Threshold: ${s1?.threshold || request.threshold}
-- Alarm Status: ${s1?.alarm ? 'TRIGGERED (LEAK DETECTED)' : 'Normal'}
+    // Calculate gas threat index (0 - 100)
+    const baseGTI = Math.min(100, Math.max(0, Math.round(((peakAdc - 700) / (request.threshold - 700)) * 75)));
+    const calculatedGTI = peakAdc >= request.threshold ? Math.min(100, 85 + Math.round(((peakAdc - request.threshold) / 1000) * 15)) : baseGTI;
 
-SENSOR 2 (Secondary Location: ${s2?.location || 'Living Room / Cylinder Storage'}):
-- Pin: GPIO ${s2?.pin || 35}
-- Current ADC: ${s2?.adc ?? 'N/A'} (0-4095 scale)
-- Estimated Voltage: ${s2?.sensorVoltage ? s2.sensorVoltage + 'V' : (s2?.pinVoltage ? s2.pinVoltage + 'V' : 'N/A')}
-- Threshold: ${s2?.threshold || request.threshold}
-- Alarm Status: ${s2?.alarm ? 'TRIGGERED (LEAK DETECTED)' : 'Normal'}
+    // Determine probable source
+    const suspectedSource = s1Adc > s2Adc + 120
+      ? `${s1?.name || 'Sensor 1'} (${s1?.location || 'Kitchen Area'})`
+      : s2Adc > s1Adc + 120
+      ? `${s2?.name || 'Sensor 2'} (${s2?.location || 'Living Room'})`
+      : 'Uniform Ambient Dispersion (Both zones equal)';
 
-RECENT 15 TELEMETRY SAMPLES:
-${JSON.stringify(recentHistory, null, 2)}
+    const sourceConfidence = adcDelta > 300 ? 92 : adcDelta > 150 ? 82 : 65;
 
-SAFETY INSTRUCTIONS & LIMITATIONS:
-1. Raw ADC counts represent relative gas concentration, not absolute PPM.
-2. The MQ-2 sensor responds to LPG, Butane, Propane, Methane, Alcohol, and Smoke.
-3. If both or either sensor is near/above threshold, prioritize immediate human safety.
-4. Keep the output organized, crisp, actionable, and structured with:
-   - SUMMARY: Brief summary of situation
-   - TREND: [stable, increasing, decreasing, or fluctuating]
-   - RISK_LEVEL: [SAFE, ELEVATED, HAZARDOUS, or CRITICAL]
-   - LOCATION_ANALYSIS: Compare ${s1?.location || 'Kitchen'} vs ${s2?.location || 'Living Room'}
-   - EXPLANATION: Plausible explanation for readings
-   - PRECAUTIONS: Bullet list of 3-5 immediate safety steps (ventilation, gas cylinder valve shutoff, evacuation if needed)`;
+    // Gas classification heuristic
+    let leakClassification: OllamaReport['leakClassification'] = 'Clean Air Baseline';
+    if (peakAdc >= request.threshold) {
+      leakClassification = 'LPG / Propane / Combustible';
+    } else if (peakAdc >= request.threshold - 500) {
+      leakClassification = 'Smoke / Combustion Particle';
+    } else if (peakAdc > 1100) {
+      leakClassification = 'Alcohol / Volatile VOC';
+    }
+
+    const prompt = `You are AERIS-AI, a Senior Industrial Chemical Safety Engineer and Hazardous Gas Response Specialist.
+Analyze the following real-time telemetry from an ESP32 dual MQ-2 gas sensor network:
+
+DEPLOYMENT CONTEXT:
+- Sensor Supply: 3.3V Direct VCC (Clean Air Baseline: ~700-900 ADC)
+- Warning Alarm Trip Threshold: ${request.threshold} ADC
+- Room Ventilation Status: ${request.ventilationStatus || 'Normal interior ventilation'}
+${request.customPromptNote ? `- Operator Incident Note: "${request.customPromptNote}"` : ''}
+
+ZONE TELEMETRY:
+1. PRIMARY NODE (GPIO ${s1?.pin || 34}) - ${s1?.location || 'Kitchen / Cooking Area'}:
+   - Reading: ${s1Adc} ADC | Pin Voltage: ${s1?.sensorVoltage ? s1.sensorVoltage.toFixed(2) + 'V' : (((s1Adc / 4095) * 3.3).toFixed(2)) + 'V'}
+   - Status: ${s1?.alarm ? 'TRIPPED ALARM' : s1Adc >= request.threshold - 300 ? 'ELEVATED' : 'SAFE'}
+
+2. SECONDARY NODE (GPIO ${s2?.pin || 35}) - ${s2?.location || 'Living Room / Cylinder Storage'}:
+   - Reading: ${s2Adc} ADC | Pin Voltage: ${s2?.sensorVoltage ? s2.sensorVoltage.toFixed(2) + 'V' : (((s2Adc / 4095) * 3.3).toFixed(2)) + 'V'}
+   - Status: ${s2?.alarm ? 'TRIPPED ALARM' : s2Adc >= request.threshold - 300 ? 'ELEVATED' : 'SAFE'}
+
+CALCULATED METRICS:
+- Peak Concentration: ${peakAdc} ADC
+- Zone Difference (Delta): ${adcDelta} ADC (${s1Adc > s2Adc ? 'Kitchen higher' : s2Adc > s1Adc ? 'Living Room higher' : 'Equal'})
+- Estimated Gas Threat Index: ${calculatedGTI}/100
+- Recent 10 Telemetry Samples: ${JSON.stringify(recentHistory.slice(-10))}
+
+INSTRUCTIONS:
+Generate a thorough, authoritative, and structured gas hazard safety report with the following exact headers:
+[EXECUTIVE_SUMMARY] (2-3 concise sentences summarizing atmospheric condition, leak presence, and immediate danger)
+[GAS_CLASSIFICATION] (Probable gas family: LPG/Propane, Natural Gas/Methane, Smoke/Combustion, or Solvents/Alcohol)
+[ZONE_DIFFUSION_ANALYSIS] (Explain which room has higher accumulation, rate of diffusion across zones, and airflow impact)
+[EMERGENCY_SOP_CHECKLIST] (5 numbered, chronological, highly actionable safety steps - e.g. evacuation, cylinder valve shutoff, window cross-ventilation, electrical isolation, emergency contact)
+[TECHNICAL_REASONING] (Detailed technical explanation of the MQ-2 sensor tin dioxide SnO2 behavior, ADC levels, voltage correlation, and recommendations)
+
+Write in a crisp, professional, safety-first tone.`;
 
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 75000); // 75s for 7B model generation
+      const timeout = setTimeout(() => controller.abort(), 75000);
 
       const response = await fetch(`${effectiveUrl}/api/generate`, {
         method: 'POST',
@@ -178,8 +214,8 @@ SAFETY INSTRUCTIONS & LIMITATIONS:
           prompt,
           stream: false,
           options: {
-            temperature: 0.3,
-            top_p: 0.9,
+            temperature: 0.25,
+            top_p: 0.85,
           },
         }),
         signal: controller.signal,
@@ -193,11 +229,27 @@ SAFETY INSTRUCTIONS & LIMITATIONS:
       const result = await response.json();
       const rawText: string = result.response || '';
 
-      return this.parseOllamaResponse(rawText, model, request.sensors, request.threshold);
+      return this.parseOllamaResponse(
+        rawText,
+        model,
+        request.sensors,
+        request.threshold,
+        calculatedGTI,
+        suspectedSource,
+        sourceConfidence,
+        leakClassification,
+        request.customPromptNote
+      );
     } catch (err: any) {
       console.warn('Ollama generate failed, using intelligent telemetry fallback:', err);
-      // Return a structured analytical fallback when Ollama service is unavailable
-      return this.buildTelemetryFallbackReport(err.message, model, request.sensors, request.history, request.threshold);
+      return this.buildTelemetryFallbackReport(
+        err.message,
+        model,
+        request.sensors,
+        request.history,
+        request.threshold,
+        request.customPromptNote
+      );
     }
   }
 
@@ -208,70 +260,101 @@ SAFETY INSTRUCTIONS & LIMITATIONS:
     text: string,
     model: string,
     sensors: SensorNode[],
-    threshold: number
+    threshold: number,
+    calculatedGTI: number,
+    suspectedSource: string,
+    sourceConfidence: number,
+    leakClassification: OllamaReport['leakClassification'],
+    customNote?: string
   ): OllamaReport {
     const s1 = sensors.find((s) => s.id === 's1') || sensors[0];
     const s2 = sensors.find((s) => s.id === 's2') || sensors[1];
+    const s1Adc = s1?.adc || 0;
+    const s2Adc = s2?.adc || 0;
+    const peakAdc = Math.max(s1Adc, s2Adc);
 
-    // Determine trend
+    // Trend
     let trend: OllamaReport['trend'] = 'stable';
-    if (/increas/i.test(text) || /rising/i.test(text) || /spike/i.test(text)) trend = 'increasing';
-    else if (/decreas/i.test(text) || /falling/i.test(text) || /clearing/i.test(text)) trend = 'decreasing';
-    else if (/fluctuat/i.test(text) || /unstable/i.test(text) || /jitter/i.test(text)) trend = 'fluctuating';
+    if (/increas|rising|spike|climb/i.test(text)) trend = 'increasing';
+    else if (/decreas|falling|clearing|dropping/i.test(text)) trend = 'decreasing';
+    else if (/fluctuat|jitter|unstable/i.test(text)) trend = 'fluctuating';
 
-    // Determine risk level
+    // Risk Level
     let riskLevel: OllamaReport['riskLevel'] = 'SAFE';
-    if (/CRITICAL/i.test(text) || (s1?.adc >= threshold || (s2 && s2.adc >= threshold))) {
+    if (calculatedGTI >= 80 || peakAdc >= threshold) {
       riskLevel = 'CRITICAL';
-    } else if (/HAZARDOUS/i.test(text) || (s1?.adc >= threshold - 300 || (s2 && s2.adc >= threshold - 300))) {
+    } else if (calculatedGTI >= 60 || peakAdc >= threshold - 300) {
       riskLevel = 'HAZARDOUS';
-    } else if (/ELEVATED/i.test(text) || /WARNING/i.test(text) || (s1?.adc >= threshold - 600)) {
+    } else if (calculatedGTI >= 35 || peakAdc >= threshold - 600) {
       riskLevel = 'ELEVATED';
     }
 
-    // Extract summary
-    const summaryMatch = text.match(/SUMMARY[:\s*-]+([^\n]+(?:\n[^\n]+)?)/i);
+    // Extract Summary
+    const summaryMatch = text.match(/\[EXECUTIVE_SUMMARY\][:\s*-]+([\s\S]*?)(?=\n\[|$)/i) ||
+      text.match(/SUMMARY[:\s*-]+([^\n]+(?:\n[^\n]+)?)/i);
     const summary = summaryMatch
-      ? summaryMatch[1].trim()
-      : text.split('\n\n')[0].replace(/^#+\s*/, '').trim().slice(0, 220);
+      ? summaryMatch[1].replace(/\[\/?EXECUTIVE_SUMMARY\]/g, '').trim()
+      : text.split('\n\n')[0].replace(/^#+\s*/, '').trim().slice(0, 260);
 
-    // Extract precautions
-    const precautions: string[] = [];
-    const precautionSection = text.match(/(?:PRECAUTIONS|RECOMMENDATIONS|SAFETY STEPS)[:\s*-]+([\s\S]*?)(?:\n\n[A-Z]|$)/i);
-    if (precautionSection) {
-      const lines = precautionSection[1].split('\n');
+    // Extract SOP Checklist
+    const sopChecklist: OllamaSOPItem[] = [];
+    const sopMatch = text.match(/\[EMERGENCY_SOP_CHECKLIST\][:\s*-]+([\s\S]*?)(?=\n\[|$)/i) ||
+      text.match(/(?:PRECAUTIONS|RECOMMENDATIONS|SAFETY STEPS)[:\s*-]+([\s\S]*?)(?:\n\n[A-Z]|$)/i);
+
+    if (sopMatch) {
+      const lines = sopMatch[1].split('\n');
+      let itemIdx = 1;
       for (const line of lines) {
-        const cleaned = line.replace(/^[\s*\-•\d.]+\s*/, '').trim();
-        if (cleaned.length > 5 && cleaned.length < 180) {
-          precautions.push(cleaned);
+        const cleaned = line.replace(/^[\s*\-•\d.]+\s*/, '').replace(/\[.*?\]/g, '').trim();
+        if (cleaned.length > 8 && cleaned.length < 200) {
+          sopChecklist.push({
+            id: `sop-${itemIdx}`,
+            task: cleaned,
+            priority: itemIdx <= 2 ? 'CRITICAL' : itemIdx <= 4 ? 'HIGH' : 'MEDIUM',
+            detail: `Mandatory safety countermeasure #${itemIdx}`,
+            completed: false,
+          });
+          itemIdx++;
+          if (sopChecklist.length >= 5) break;
         }
       }
     }
-    if (precautions.length === 0) {
-      if (riskLevel === 'CRITICAL' || riskLevel === 'HAZARDOUS') {
-        precautions.push('Evacuate personnel immediately from the vicinity of elevated gas readings.');
-        precautions.push('Shut off the main LPG cylinder / natural gas valve without using electrical switches.');
-        precautions.push('Open all external windows and doors to establish cross-ventilation.');
-        precautions.push('Avoid operating light switches, phones, or any spark-producing items in the area.');
-      } else {
-        precautions.push('Maintain regular room ventilation in both cooking and storage zones.');
-        precautions.push('Keep MQ-2 sensors clean and free from oil residue or aerosol exposure.');
-        precautions.push('Monitor real-time trend line for continuous baseline stability.');
-      }
+
+    if (sopChecklist.length === 0) {
+      sopChecklist.push(
+        { id: 'sop-1', task: 'Evacuate all personnel and pets from identified danger zones.', priority: 'CRITICAL', detail: 'Primary life safety priority', completed: false },
+        { id: 'sop-2', task: 'Manually shut off the main LPG cylinder regulator / gas supply valve.', priority: 'CRITICAL', detail: 'Stop fuel supply at source', completed: false },
+        { id: 'sop-3', task: 'Open all exterior doors and windows to create cross-ventilation.', priority: 'HIGH', detail: 'Rapid gas dispersion protocol', completed: false },
+        { id: 'sop-4', task: 'DO NOT toggle light switches, operate fans, or create any electrical sparks.', priority: 'HIGH', detail: 'Eliminate ignition sources', completed: false },
+        { id: 'sop-5', task: 'Call Fire/Gas Emergency Helpline if gas odor persists after 5 minutes.', priority: 'MEDIUM', detail: 'Professional remediation', completed: false }
+      );
     }
 
-    // Build location assessments
+    // Extract Diffusion Analysis
+    const diffusionMatch = text.match(/\[ZONE_DIFFUSION_ANALYSIS\][:\s*-]+([\s\S]*?)(?=\n\[|$)/i);
+    const dispersionVector = diffusionMatch
+      ? diffusionMatch[1].trim().slice(0, 180)
+      : s1Adc > s2Adc + 150
+      ? `Active gas gradient moving from ${s1?.location || 'Kitchen'} towards ${s2?.location || 'Living Room'} (Delta: +${s1Adc - s2Adc} ADC).`
+      : s2Adc > s1Adc + 150
+      ? `Elevated concentration localized in ${s2?.location || 'Living Room'} (Delta: +${s2Adc - s1Adc} ADC).`
+      : 'Atmospheric concentration is uniformly dispersed across both monitored zones.';
+
+    // Precautions string list
+    const precautions = sopChecklist.map((s) => s.task);
+
+    // Locations
     const locations: OllamaLocationAssessment[] = [
       {
         location: s1?.location || 'Kitchen / Cooking Area',
         sensorId: 's1',
-        adc: s1?.adc || 0,
-        risk: (s1?.adc || 0) >= threshold ? 'CRITICAL' : (s1?.adc || 0) >= threshold - 400 ? 'ELEVATED' : 'SAFE',
-        observation: (s1?.adc || 0) >= threshold
-          ? 'Gas threshold breached. Strong concentration detected near primary sensor.'
-          : (s1?.adc || 0) >= threshold - 400
-          ? 'Moderate reading detected; air quality experiencing slight reduction.'
-          : 'Baseline normal clean-air readings observed.',
+        adc: s1Adc,
+        risk: s1Adc >= threshold ? 'CRITICAL' : s1Adc >= threshold - 400 ? 'ELEVATED' : 'SAFE',
+        observation: s1Adc >= threshold
+          ? 'CRITICAL LEAK: Gas threshold breached at primary kitchen node.'
+          : s1Adc >= threshold - 400
+          ? 'Elevated baseline reading observed. Approaching caution threshold.'
+          : 'Clean atmospheric levels detected. Baseline normal.',
       },
     ];
 
@@ -279,13 +362,13 @@ SAFETY INSTRUCTIONS & LIMITATIONS:
       locations.push({
         location: s2.location || 'Living Room / Cylinder Storage',
         sensorId: 's2',
-        adc: s2.adc,
-        risk: s2.adc >= threshold ? 'CRITICAL' : s2.adc >= threshold - 400 ? 'ELEVATED' : 'SAFE',
-        observation: s2.adc >= threshold
-          ? 'Gas threshold breached. Concentration elevated in secondary zone.'
-          : s2.adc >= threshold - 400
-          ? 'Noticeable elevation compared to typical baseline.'
-          : 'Normal baseline air condition in secondary zone.',
+        adc: s2Adc,
+        risk: s2Adc >= threshold ? 'CRITICAL' : s2Adc >= threshold - 400 ? 'ELEVATED' : 'SAFE',
+        observation: s2Adc >= threshold
+          ? 'CRITICAL ACCUMULATION: Secondary zone alarm trip point exceeded.'
+          : s2Adc >= threshold - 400
+          ? 'Elevated readings detected; likely cross-room diffusion from adjacent zone.'
+          : 'Clean atmospheric levels detected in secondary zone.',
       });
     }
 
@@ -298,9 +381,16 @@ SAFETY INSTRUCTIONS & LIMITATIONS:
       summary,
       explanation: text,
       locations,
-      precautions: precautions.slice(0, 5),
+      precautions,
       rawResponse: text,
       isMock: false,
+      gasThreatIndex: calculatedGTI,
+      suspectedSource,
+      sourceConfidence,
+      leakClassification,
+      dispersionVector,
+      sopChecklist,
+      customNote,
     };
   }
 
@@ -312,14 +402,18 @@ SAFETY INSTRUCTIONS & LIMITATIONS:
     model: string,
     sensors: SensorNode[],
     history: ReadingHistoryPoint[],
-    threshold: number
+    threshold: number,
+    customNote?: string
   ): OllamaReport {
     const s1 = sensors.find((s) => s.id === 's1') || sensors[0];
     const s2 = sensors.find((s) => s.id === 's2') || sensors[1];
+    const s1Adc = s1?.adc || 0;
+    const s2Adc = s2?.adc || 0;
+    const peakAdc = Math.max(s1Adc, s2Adc);
+    const adcDelta = Math.abs(s1Adc - s2Adc);
 
-    const maxAdc = Math.max(s1?.adc || 0, s2?.adc || 0);
-    const isAlarm = maxAdc >= threshold;
-    const isElevated = maxAdc >= threshold - 400;
+    const isAlarm = peakAdc >= threshold;
+    const isElevated = peakAdc >= threshold - 400;
 
     const riskLevel: OllamaReport['riskLevel'] = isAlarm
       ? 'CRITICAL'
@@ -327,83 +421,121 @@ SAFETY INSTRUCTIONS & LIMITATIONS:
       ? 'ELEVATED'
       : 'SAFE';
 
-    // Calculate slope from history
+    // Calculate GTI
+    const calculatedGTI = isAlarm
+      ? Math.min(100, 85 + Math.round(((peakAdc - threshold) / 1000) * 15))
+      : isElevated
+      ? Math.min(75, 45 + Math.round(((peakAdc - (threshold - 400)) / 400) * 30))
+      : Math.min(30, Math.round(((peakAdc - 500) / 700) * 30));
+
+    // Calculate Trend
     let trend: OllamaReport['trend'] = 'stable';
     if (history.length >= 4) {
       const recent = history.slice(-4).map((h) => h.adc);
       const delta = recent[recent.length - 1] - recent[0];
-      if (delta > 120) trend = 'increasing';
-      else if (delta < -120) trend = 'decreasing';
+      if (delta > 80) trend = 'increasing';
+      else if (delta < -80) trend = 'decreasing';
       else trend = 'stable';
     }
+
+    const suspectedSource = s1Adc > s2Adc + 100
+      ? `${s1?.name || 'Sensor 1'} (${s1?.location || 'Kitchen'})`
+      : s2Adc > s1Adc + 100
+      ? `${s2?.name || 'Sensor 2'} (${s2?.location || 'Living Room'})`
+      : 'Distributed / Uniform Atmosphere';
+
+    const sourceConfidence = adcDelta > 250 ? 90 : adcDelta > 100 ? 78 : 60;
+
+    const leakClassification: OllamaReport['leakClassification'] = isAlarm
+      ? 'LPG / Propane / Combustible'
+      : isElevated
+      ? 'Smoke / Combustion Particle'
+      : 'Clean Air Baseline';
+
+    const dispersionVector = s1Adc > s2Adc + 100
+      ? `Gas concentration gradient concentrated at ${s1?.location || 'Kitchen'} (Delta: +${s1Adc - s2Adc} ADC). Natural airflow carries residual particles toward secondary zone.`
+      : s2Adc > s1Adc + 100
+      ? `Gas accumulation localized at ${s2?.location || 'Living Room'} (Delta: +${s2Adc - s1Adc} ADC).`
+      : 'Both sensor nodes indicate equal atmospheric concentration.';
+
+    const summary = isAlarm
+      ? `CRITICAL GAS LEAK ALERT: Elevated hydrocarbon concentration (${peakAdc} ADC) has breached the safety threshold of ${threshold} ADC at ${suspectedSource}. Immediate emergency isolation required.`
+      : isElevated
+      ? `ELEVATED READINGS: Telemetry is elevated (${peakAdc} ADC) above the standard 3.3V baseline (~700-900 ADC). Monitor for upward trajectory.`
+      : `ATMOSPHERIC INTEGRITY NORMAL: Dual MQ-2 nodes report safe clean air baselines (${s1Adc} and ${s2Adc} ADC). Zero combustible threat detected.`;
+
+    const sopChecklist: OllamaSOPItem[] = isAlarm
+      ? [
+          { id: 'sop-1', task: 'Evacuate all occupants from the building immediately.', priority: 'CRITICAL', detail: 'Do not hesitate or gather belongings', completed: false },
+          { id: 'sop-2', task: 'Shut off the main LPG cylinder valve or gas meter supply valve.', priority: 'CRITICAL', detail: 'Turn valve clockwise until sealed', completed: false },
+          { id: 'sop-3', task: 'Open all windows, patio doors, and external vents for cross-ventilation.', priority: 'HIGH', detail: 'Dissipate combustible accumulation', completed: false },
+          { id: 'sop-4', task: 'STRICTLY PROHIBITED: Do not operate light switches, fans, or phones.', priority: 'HIGH', detail: 'Prevent electrical spark ignition', completed: false },
+          { id: 'sop-5', task: 'Contact the local Gas Emergency Service or Fire Department from outside.', priority: 'MEDIUM', detail: 'Wait for professional clearance', completed: false },
+        ]
+      : [
+          { id: 'sop-1', task: 'Maintain normal kitchen and living room cross-ventilation.', priority: 'MEDIUM', detail: 'Standard air circulation hygiene', completed: false },
+          { id: 'sop-2', task: 'Verify both MQ-2 sensor heaters have completed initial warm-up.', priority: 'MEDIUM', detail: '3.3V sensor baseline stabilization', completed: false },
+          { id: 'sop-3', task: 'Ensure gas stove knobs and LPG regulator clamps are securely tightened.', priority: 'HIGH', detail: 'Preventative inspection routine', completed: false },
+          { id: 'sop-4', task: 'Inspect flexible gas hose for any mechanical wear, hardening, or cracking.', priority: 'HIGH', detail: 'Annual safety compliance', completed: false },
+        ];
 
     const locations: OllamaLocationAssessment[] = [
       {
         location: s1?.location || 'Kitchen / Cooking Area',
         sensorId: 's1',
-        adc: s1?.adc || 0,
-        risk: (s1?.adc || 0) >= threshold ? 'CRITICAL' : (s1?.adc || 0) >= threshold - 400 ? 'ELEVATED' : 'SAFE',
-        observation: (s1?.adc || 0) >= threshold
-          ? 'Sensor 1 reading crossed calibrated alarm trip point.'
-          : 'Clean atmospheric levels detected on primary sensor.',
+        adc: s1Adc,
+        risk: s1Adc >= threshold ? 'CRITICAL' : s1Adc >= threshold - 400 ? 'ELEVATED' : 'SAFE',
+        observation: s1Adc >= threshold
+          ? 'Threshold breached. High combustible gas concentration.'
+          : 'Baseline atmospheric reading within safe 3.3V range.',
+      },
+      {
+        location: s2?.location || 'Living Room / Cylinder Storage',
+        sensorId: 's2',
+        adc: s2Adc,
+        risk: s2Adc >= threshold ? 'CRITICAL' : s2Adc >= threshold - 400 ? 'ELEVATED' : 'SAFE',
+        observation: s2Adc >= threshold
+          ? 'Threshold breached. Severe gas accumulation in secondary zone.'
+          : 'Baseline atmospheric reading within safe 3.3V range.',
       },
     ];
 
-    if (s2) {
-      locations.push({
-        location: s2.location || 'Living Room / Cylinder Storage',
-        sensorId: 's2',
-        adc: s2.adc,
-        risk: s2.adc >= threshold ? 'CRITICAL' : s2.adc >= threshold - 400 ? 'ELEVATED' : 'SAFE',
-        observation: s2.adc >= threshold
-          ? 'Sensor 2 reading crossed threshold; potential gas accumulation.'
-          : 'Clean atmospheric levels detected on secondary sensor.',
-      });
-    }
+    const explanation = `### AERIS Industrial Gas Safety Intelligence Report
+*Generated via Telemetry Rule Engine (Ollama: ${reason})*
 
-    const summary = isAlarm
-      ? `CRITICAL ALERT: Gas concentrations have crossed warning threshold (${threshold} ADC) on active sensor channels. Immediate preventative measures required.`
-      : isElevated
-      ? `ELEVATED READING: Elevated ADC counts observed above clean air baseline. Monitor trend closely.`
-      : `NORMAL ATMOSPHERE: All sensor locations (${sensors.map((s) => s.location).join(', ')}) report safe baseline conditions.`;
+**1. Sensor Telemetry Overview (3.3V Calibration):**
+- **${s1?.name || 'Primary Node'} (${s1?.location || 'Kitchen'}):** ${s1Adc} ADC (Pin Voltage: ${(((s1Adc / 4095) * 3.3).toFixed(2))}V)
+- **${s2?.name || 'Secondary Node'} (${s2?.location || 'Living Room'}):** ${s2Adc} ADC (Pin Voltage: ${(((s2Adc / 4095) * 3.3).toFixed(2))}V)
+- **Zone Differential:** ${adcDelta} ADC (${s1Adc > s2Adc ? 'Kitchen concentration dominates' : s2Adc > s1Adc ? 'Living room concentration dominates' : 'Equal dispersion'})
 
-    const precautions = isAlarm
-      ? [
-          'Immediately open all doors and windows to dissipate gas build-up.',
-          'Shut off main regulator / isolation valve on LPG cylinder or gas pipeline.',
-          'DO NOT flip any light switches, electrical appliances, or start flames.',
-          'Evacuate personnel and pets from the enclosure immediately.',
-        ]
-      : [
-          'Maintain regular air ventilation across kitchen and utility spaces.',
-          'Verify MQ-2 heater coil has warmed up to normal operating temperature (~2-5 mins).',
-          'Periodically inspect flexible gas tubing for mechanical wear or cracking.',
-        ];
+**2. Physical & Chemical Assessment:**
+The MQ-2 internal tin dioxide (SnO2) sensing element changes conductivity in the presence of deoxidizing gases (LPG, propane, methane, butane, smoke).
+With the sensors powered from 3.3V, clean atmospheric air registers between 700 - 900 ADC.
+Current status: **${isAlarm ? '⚠️ HAZARDOUS ATMOSPHERIC BREACH' : '✓ ATMOSPHERE SECURE'}**
 
-    const explanation = `### Telemetry Safety Diagnostic Report
-*Generated via AERIS Rule Engine (Ollama: ${reason})*
-
-**Multi-Location Overview:**
-- **${s1?.name || 'Sensor 1'} (${s1?.location || 'Kitchen'}):** ${s1?.adc || 0} ADC (${s1?.sensorVoltage ? s1.sensorVoltage + 'V' : 'Normal'})
-${s2 ? `- **${s2.name || 'Sensor 2'} (${s2.location || 'Living Room'}):** ${s2.adc} ADC (${s2.sensorVoltage ? s2.sensorVoltage + 'V' : 'Normal'})` : ''}
-
-**Current Assessment:**
-The system analyzed the latest ${history.length} samples. Trend status is **${trend.toUpperCase()}**.
-${isAlarm ? '⚠️ Gas threshold breached! Buzzer and emergency indicators active.' : '✓ All sensors within safe parameters.'}
+**3. Actionable Directives:**
+${sopChecklist.map((s, i) => `${i + 1}. [${s.priority}] ${s.task}`).join('\n')}
 `;
 
     return {
       id: `rep-fallback-${Date.now()}`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      model: `${model} (Safety Fallback)`,
+      model: `${model} (Safety Fallback Engine)`,
       trend,
       riskLevel,
       summary,
       explanation,
       locations,
-      precautions,
+      precautions: sopChecklist.map((s) => s.task),
       rawResponse: explanation,
       isMock: true,
+      gasThreatIndex: calculatedGTI,
+      suspectedSource,
+      sourceConfidence,
+      leakClassification,
+      dispersionVector,
+      sopChecklist,
+      customNote,
     };
   }
 }

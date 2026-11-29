@@ -10,6 +10,8 @@ import {
   Cpu,
   AlertTriangle,
   Info,
+  Bluetooth,
+  Zap,
 } from 'lucide-react';
 import { BoardType, ConnectionMode, ConnectionStatus, ESPTelemetry } from '../types';
 import { BOARD_PROFILES } from '../constants';
@@ -27,6 +29,7 @@ interface AerisConnectionModalProps {
   onChangeBoard: (newBoard: BoardType) => void;
   onSelectMode: (newMode: ConnectionMode) => void;
   onConnectUsb: () => void;
+  onConnectBluetooth?: () => void;
   onSaveCloudConfig?: (cloudEndpoint: string, deviceId: string) => void;
 }
 
@@ -43,16 +46,19 @@ export const AerisConnectionModal: React.FC<AerisConnectionModalProps> = ({
   onChangeBoard,
   onSelectMode,
   onConnectUsb,
+  onConnectBluetooth,
   onSaveCloudConfig,
 }) => {
   const profile = BOARD_PROFILES[boardType];
-  const [activeTab, setActiveTab] = useState<'wifi' | 'usb' | 'ap' | 'simulation'>(
+  const [activeTab, setActiveTab] = useState<'wifi' | 'usb' | 'bluetooth' | 'ap' | 'simulation'>(
     !profile.hasWifi
       ? mode === 'simulation'
         ? 'simulation'
         : 'usb'
       : mode === 'usb_serial'
       ? 'usb'
+      : mode === 'bluetooth'
+      ? 'bluetooth'
       : mode === 'direct_ap'
       ? 'ap'
       : 'wifi'
@@ -351,12 +357,22 @@ HAL_Delay(250);`;
           </div>
         </div>
 
+        {/* Power & Voltage Pin Reference Notice */}
+        {profile.id === 'esp32' && (
+          <div className="mx-6 mt-3 p-3.5 rounded-2xl bg-[#FFF9EE] border border-[#F2E0BD] text-[#8C6219] flex items-start space-x-2.5">
+            <Zap className="w-4 h-4 text-[#C97A3E] shrink-0 mt-0.5" />
+            <div className="text-[11px] leading-relaxed">
+              <strong>ESP32 Power Pin Guide:</strong> If your board has no pin labeled <code>5V</code>, look for <strong>VIN</strong> (or <strong>V5 / VBUS</strong>) — it supplies 5V directly from the USB port! If powering the MQ-2 from <strong>3V3</strong> (3.3V), clean air baseline sits around <strong>~700-900 ADC</strong>, and the alarm trip point is calibrated to <strong>1800 ADC</strong>.
+            </div>
+          </div>
+        )}
+
         {/* Tab Navigation */}
-        <div className="grid grid-cols-4 bg-[#EDE8DF] p-1.5 mx-6 mt-3 rounded-2xl shrink-0 gap-1 text-xs font-bold">
+        <div className={`grid ${profile.hasBluetooth ? 'grid-cols-5' : 'grid-cols-4'} bg-[#EDE8DF] p-1.5 mx-6 mt-3 rounded-2xl shrink-0 gap-1 text-xs font-bold`}>
           <button
             type="button"
             onClick={() => setActiveTab('usb')}
-            className={`py-2 px-3 rounded-xl flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
+            className={`py-2 px-2.5 rounded-xl flex items-center justify-center space-x-1 transition-all cursor-pointer ${
               activeTab === 'usb'
                 ? 'bg-white text-[#1A1D20] shadow-sm'
                 : 'text-[#6C7177] hover:text-[#1A1D20]'
@@ -367,10 +383,26 @@ HAL_Delay(250);`;
             <span className="sm:hidden">USB</span>
           </button>
 
+          {profile.hasBluetooth && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('bluetooth')}
+              className={`py-2 px-2.5 rounded-xl flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === 'bluetooth'
+                  ? 'bg-white text-[#1A1D20] shadow-sm'
+                  : 'text-[#6C7177] hover:text-[#1A1D20]'
+              }`}
+            >
+              <Bluetooth className="w-3.5 h-3.5 text-blue-500" />
+              <span className="hidden sm:inline">Bluetooth</span>
+              <span className="sm:hidden">BLE</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setActiveTab('wifi')}
-            className={`py-2 px-3 rounded-xl flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
+            className={`py-2 px-2.5 rounded-xl flex items-center justify-center space-x-1 transition-all cursor-pointer ${
               activeTab === 'wifi'
                 ? 'bg-white text-[#1A1D20] shadow-sm'
                 : !profile.hasWifi
@@ -386,7 +418,7 @@ HAL_Delay(250);`;
           <button
             type="button"
             onClick={() => setActiveTab('ap')}
-            className={`py-2 px-3 rounded-xl flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
+            className={`py-2 px-2.5 rounded-xl flex items-center justify-center space-x-1 transition-all cursor-pointer ${
               activeTab === 'ap'
                 ? 'bg-white text-[#1A1D20] shadow-sm'
                 : !profile.hasWifi
@@ -402,7 +434,7 @@ HAL_Delay(250);`;
           <button
             type="button"
             onClick={() => setActiveTab('simulation')}
-            className={`py-2 px-3 rounded-xl flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
+            className={`py-2 px-2.5 rounded-xl flex items-center justify-center space-x-1 transition-all cursor-pointer ${
               activeTab === 'simulation'
                 ? 'bg-white text-[#1A1D20] shadow-sm'
                 : 'text-[#6C7177] hover:text-[#1A1D20]'
@@ -589,6 +621,73 @@ HAL_Delay(250);`;
                     Click <strong>Upload</strong> in Arduino IDE. The ESP32 will immediately print live gas values (val) to the Serial Monitor and stream them to this website!
                   </li>
                 </ol>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: WEB BLUETOOTH (BLE) */}
+          {activeTab === 'bluetooth' && (
+            <div className="space-y-4">
+              <div
+                className={`p-4 rounded-2xl border flex items-center justify-between ${
+                  mode === 'bluetooth' && connectionStatus === 'connected'
+                    ? 'bg-[#EFF5F1] border-[#CDE3D5] text-[#2F6146]'
+                    : 'bg-white border-[#E6E0D4] text-[#4A4F55]'
+                }`}
+              >
+                <div className="flex items-center space-x-3">
+                  <span
+                    className={`w-3 h-3 rounded-full shrink-0 ${
+                      mode === 'bluetooth' && connectionStatus === 'connected'
+                        ? 'bg-blue-500 animate-pulse shadow-[0_0_8px_rgba(59,130,246,0.8)]'
+                        : 'bg-gray-400'
+                    }`}
+                  />
+                  <div>
+                    <div className="font-extrabold text-sm text-[#1A1D20]">
+                      {mode === 'bluetooth' && connectionStatus === 'connected'
+                        ? 'Connected via Web Bluetooth (BLE)'
+                        : 'Web Bluetooth Ready (Untethered)'}
+                    </div>
+                    <div className="text-[11px] text-[#8A8F95]">
+                      {mode === 'bluetooth' && connectionStatus === 'connected'
+                        ? 'Streaming live dual-sensor gas telemetry wirelessly'
+                        : 'No USB cable or Wi-Fi router required · Connects directly to ESP32'}
+                    </div>
+                  </div>
+                </div>
+
+                {onConnectBluetooth && (
+                  <button
+                    onClick={() => {
+                      onConnectBluetooth();
+                      onClose();
+                    }}
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold transition-all cursor-pointer shadow-sm text-xs flex items-center space-x-1.5"
+                  >
+                    <Bluetooth className="w-3.5 h-3.5" />
+                    <span>Pair Bluetooth</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-[#E6E0D4] space-y-3 leading-relaxed text-[#4A4F55]">
+                <h4 className="font-extrabold text-[#1A1D20] text-xs uppercase tracking-wider flex items-center space-x-1.5">
+                  <Bluetooth className="w-4 h-4 text-blue-500" />
+                  <span>How Web Bluetooth BLE Works:</span>
+                </h4>
+                <ol className="list-decimal list-inside space-y-1.5 pl-1 text-[11.5px]">
+                  <li>The ESP32 firmware advertises the Nordic UART Service (NUS) under the name <strong>ESP32-AERIS-GAS</strong>.</li>
+                  <li>Click <strong>Pair Bluetooth</strong> above (or the Bluetooth button in the top bar).</li>
+                  <li>In Chrome or Edge's native popup, select <strong>ESP32-AERIS-GAS</strong> and click <strong>Pair</strong>.</li>
+                  <li>Telemetry streams wirelessly with low latency directly into your browser!</li>
+                </ol>
+                <div className="p-3 bg-[#EFF5F1] border border-[#D5E4D9] rounded-xl flex items-start space-x-2 text-[#2D563E]">
+                  <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="text-[11px]">
+                    Requires a Bluetooth 4.0+ BLE adapter and Chrome, Edge, or Opera on Windows, macOS, Android, or Linux.
+                  </span>
+                </div>
               </div>
             </div>
           )}

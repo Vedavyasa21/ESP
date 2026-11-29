@@ -41,6 +41,7 @@ import {
 import { fetchCloudCurrent } from './services/cloudClient';
 import { alertService } from './services/audioAlert';
 import { webSerialClient } from './services/webSerialClient';
+import { webBluetoothClient } from './services/webBluetoothClient';
 import { ollamaService } from './services/ollamaClient';
 
 export const App: React.FC = () => {
@@ -96,6 +97,7 @@ export const App: React.FC = () => {
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connected');
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(new Date());
   const [lastSerialLine, setLastSerialLine] = useState<string>('');
+  const [bluetoothDeviceName, setBluetoothDeviceName] = useState<string>('ESP32-AERIS-GAS');
   const [history, setHistory] = useState<ReadingHistoryPoint[]>([
     { id: '1', timestamp: Date.now() - 1800000, timeLabel: '10:00', adc: 740, adc2: 760, threshold: 1800 },
     { id: '2', timestamp: Date.now() - 1500000, timeLabel: '10:05', adc: 770, adc2: 785, threshold: 1800 },
@@ -186,7 +188,11 @@ export const App: React.FC = () => {
         ];
 
   // Run Ollama AI Report Generation
-  const handleRunOllamaAnalysis = async (model?: string) => {
+  const handleRunOllamaAnalysis = async (
+    model?: string,
+    customPromptNote?: string,
+    ventilationStatus?: string
+  ) => {
     setIsAnalyzingWithOllama(true);
     try {
       const rep = await ollamaService.generateReport({
@@ -194,6 +200,8 @@ export const App: React.FC = () => {
         history,
         threshold: telemetry.threshold,
         model,
+        customPromptNote,
+        ventilationStatus,
       });
       setOllamaReport(rep);
       setReportHistory((prev) => [rep, ...prev.slice(0, 9)]);
@@ -246,7 +254,7 @@ export const App: React.FC = () => {
   // Poll executor
   const performPoll = useCallback(async () => {
     if (isPollingRef.current) return;
-    if (mode === 'usb_serial') return;
+    if (mode === 'usb_serial' || mode === 'bluetooth') return;
     isPollingRef.current = true;
 
     try {
@@ -477,6 +485,37 @@ export const App: React.FC = () => {
     }
   };
 
+  // Connect via Web Bluetooth (BLE) wirelessly without USB cable
+  const handleConnectBluetooth = async () => {
+    try {
+      webBluetoothClient.setThreshold(telemetry.threshold);
+      webBluetoothClient.onTelemetry((data) => {
+        if (!hasLiveTelemetryRef.current) {
+          hasLiveTelemetryRef.current = true;
+          setHistory([]);
+        }
+        setTelemetry(data);
+        setConnectionStatus('connected');
+        setLastUpdatedAt(new Date());
+        const s2Adc = data.sensors?.[1]?.adc ?? data.sensor2?.adc;
+        appendHistory({ adc: data.adc, adc2: s2Adc, threshold: data.threshold });
+      });
+      webBluetoothClient.onStatusChange((connected, devName) => {
+        setConnectionStatus(connected ? 'connected' : 'offline');
+        if (devName) setBluetoothDeviceName(devName);
+      });
+      webBluetoothClient.onRawLine((raw) => {
+        setLastSerialLine(raw);
+      });
+
+      await webBluetoothClient.connect();
+      setMode('bluetooth');
+      setDemoPreset('dynamic');
+    } catch (err) {
+      console.warn('Web Bluetooth connection cancelled or failed:', err);
+    }
+  };
+
   // Save from Settings view / modal
   const handleSaveConfig = (
     newMode: ConnectionMode,
@@ -545,6 +584,8 @@ export const App: React.FC = () => {
                 onOpenConnectionModal={() => setIsConnectionModalOpen(true)}
                 onOpenNotifications={() => setIsNotificationModalOpen(true)}
                 onConnectUsb={handleConnectUsbSerial}
+                onConnectBluetooth={handleConnectBluetooth}
+                bluetoothDeviceName={bluetoothDeviceName}
                 onSelectMode={(newMode) => {
                   if (!boardProfile.hasWifi && (newMode === 'cloud' || newMode === 'direct_ap')) {
                     setIsConnectionModalOpen(true);
@@ -612,6 +653,24 @@ export const App: React.FC = () => {
                   </div>
                   <span className="text-[10px] text-[#4E8168] font-extrabold uppercase tracking-wider shrink-0 pl-3">
                     Active 115200 Baud
+                  </span>
+                </div>
+              )}
+
+              {/* Bluetooth BLE Live Stream Banner */}
+              {mode === 'bluetooth' && (
+                <div className="w-full bg-[#1A1D20] text-[#EDE9E1] px-4 py-2.5 rounded-2xl flex items-center justify-between text-xs font-mono shadow-sm animate-fade-in border border-[#2D3136]">
+                  <div className="flex items-center space-x-2.5 truncate">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-500 animate-pulse shrink-0" />
+                    <span className="text-[#8E9399] uppercase font-bold text-[10px] tracking-wider shrink-0">
+                      BLE ({bluetoothDeviceName}):
+                    </span>
+                    <span className="truncate text-white font-semibold">
+                      {lastSerialLine || `Receiving wireless BLE packets from ${boardProfile.shortName}...`}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-blue-400 font-extrabold uppercase tracking-wider shrink-0 pl-3">
+                    Web Bluetooth Active
                   </span>
                 </div>
               )}
@@ -825,6 +884,7 @@ export const App: React.FC = () => {
           if (newMode !== 'simulation') setDemoPreset('dynamic');
         }}
         onConnectUsb={handleConnectUsbSerial}
+        onConnectBluetooth={handleConnectBluetooth}
         onSaveCloudConfig={(newEndpoint, newDeviceId) => {
           setCloudEndpoint(newEndpoint);
           setDeviceId(newDeviceId);

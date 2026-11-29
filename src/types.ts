@@ -71,7 +71,7 @@ export interface ESPTelemetry {
 
 export type ConnectionStatus = 'connected' | 'connecting' | 'offline';
 
-export type ConnectionMode = 'simulation' | 'direct_ap' | 'cloud' | 'usb_serial';
+export type ConnectionMode = 'simulation' | 'direct_ap' | 'cloud' | 'usb_serial' | 'bluetooth';
 
 export type SystemAlarmState = 'normal' | 'alarm' | 'warming_up' | 'offline';
 
@@ -110,6 +110,14 @@ export interface OllamaLocationAssessment {
   observation: string;
 }
 
+export interface OllamaSOPItem {
+  id: string;
+  task: string;
+  priority: 'CRITICAL' | 'HIGH' | 'MEDIUM';
+  detail: string;
+  completed?: boolean;
+}
+
 export interface OllamaReport {
   id: string;
   timestamp: string;
@@ -122,6 +130,15 @@ export interface OllamaReport {
   precautions: string[];
   rawResponse: string;
   isMock?: boolean;
+  
+  // Advanced Gas Intelligence & Physics Engine Extensions
+  gasThreatIndex: number; // 0 - 100
+  suspectedSource: string; // e.g. "Kitchen / Stove Area"
+  sourceConfidence: number; // e.g. 88%
+  leakClassification: 'LPG / Propane / Combustible' | 'Smoke / Combustion Particle' | 'Alcohol / Volatile VOC' | 'Clean Air Baseline';
+  dispersionVector: string; // e.g. "Actively diffusing from Kitchen towards Living Room (+52 ADC/min)"
+  sopChecklist: OllamaSOPItem[];
+  customNote?: string;
 }
 
 export interface OllamaConfig {
